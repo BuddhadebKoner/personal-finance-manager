@@ -3,6 +3,7 @@ import { LoanModel } from '../models/loan.model.js';
 import { LoanTransactionModel } from '../models/loanTransaction.model.js';
 import { AuditService } from './audit.service.js';
 import { AppError } from '../utils/response.utils.js';
+import { invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { p, r } from '../utils/decimal.utils.js';
 import {
   requireFields,
@@ -113,6 +114,7 @@ export const LoanService = {
 
     const loan = await LoanModel.create(doc);
     await AuditService.log('loan', loan._id, 'create', null, doc, userId);
+    invalidateUserScopedCache(userId);
     return serializeLoan(loan);
   },
 
@@ -135,6 +137,7 @@ export const LoanService = {
 
     const updated = await LoanModel.updateById(id, update, { userId });
     await AuditService.log('loan', id, 'update', existing, update, userId);
+    invalidateUserScopedCache(userId);
     return serializeLoan(updated);
   },
 
@@ -144,6 +147,7 @@ export const LoanService = {
     if (!existing) throw new AppError('Loan not found', 404);
     const updated = await LoanModel.archiveById(id, { userId });
     await AuditService.log('loan', id, 'archive', existing, { status: 'archived' }, userId);
+    invalidateUserScopedCache(userId);
     return serializeLoan(updated);
   },
 
@@ -184,6 +188,7 @@ export const LoanService = {
     if (Object.keys(update).length) await LoanModel.updateById(loanId, update, { userId });
 
     await AuditService.log('loanTransaction', txn._id, 'create', null, txn, userId);
+    invalidateUserScopedCache(userId);
     return serializeLoanTransaction(txn);
   },
 

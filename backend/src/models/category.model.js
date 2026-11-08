@@ -18,6 +18,15 @@ export const CategoryModel = {
     return base.findById(id, { userId });
   },
 
+  async findByIdsForUser(userId, ids = [], includeArchived = false) {
+    const objectIds = ids.filter(Boolean).map((id) => new ObjectId(id));
+    if (objectIds.length === 0) return [];
+
+    const filter = { userId, _id: { $in: objectIds } };
+    if (!includeArchived) filter.status = { $ne: 'archived' };
+    return base.findAll(filter, { sort: { type: 1, name: 1 } });
+  },
+
   async findChildren(parentId, userId) {
     return base.findAll({ parentId: new ObjectId(parentId), userId, status: { $ne: 'archived' } });
   },

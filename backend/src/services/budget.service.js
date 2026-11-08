@@ -6,6 +6,7 @@ import { MonthlySnapshotModel } from '../models/monthlySnapshot.model.js';
 import { AuditService } from './audit.service.js';
 import { TransactionService } from './transaction.service.js';
 import { AppError } from '../utils/response.utils.js';
+import { invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { p, r, percentage } from '../utils/decimal.utils.js';
 import { formatMonthKey, getCurrentMonth } from '../utils/date.utils.js';
 import {
@@ -163,6 +164,7 @@ export const BudgetService = {
 
     const budget = await BudgetModel.create(doc);
     await AuditService.log('budget', budget._id, 'create', null, doc, userId);
+    invalidateUserScopedCache(userId);
     return serializeBudget(budget);
   },
 
@@ -180,6 +182,7 @@ export const BudgetService = {
 
     const updated = await BudgetModel.updateById(id, update, { userId });
     await AuditService.log('budget', id, 'update', existing, update, userId);
+    invalidateUserScopedCache(userId);
     return serializeBudget(updated);
   },
 
@@ -187,6 +190,7 @@ export const BudgetService = {
     const existing = await getOpenBudget(userId, id);
     await BudgetModel.deleteById(id, { userId });
     await AuditService.log('budget', id, 'delete', existing, null, userId);
+    invalidateUserScopedCache(userId);
     return true;
   },
 
@@ -198,6 +202,7 @@ export const BudgetService = {
 
     const created = await BudgetModel.addAllocation(id, userId, allocation);
     await AuditService.log('budgetAllocation', created._id, 'create', null, allocation, userId);
+    invalidateUserScopedCache(userId);
     return serializeAllocation(created);
   },
 
@@ -220,6 +225,7 @@ export const BudgetService = {
 
     const updated = await BudgetModel.updateAllocation(budgetId, userId, allocationId, update);
     await AuditService.log('budgetAllocation', allocationId, 'update', existing, update, userId);
+    invalidateUserScopedCache(userId);
     return serializeBudget(updated);
   },
 
@@ -231,6 +237,7 @@ export const BudgetService = {
 
     await BudgetModel.removeAllocation(budgetId, userId, allocationId);
     await AuditService.log('budgetAllocation', allocationId, 'delete', existing, null, userId);
+    invalidateUserScopedCache(userId);
     return true;
   },
 
@@ -239,15 +246,20 @@ export const BudgetService = {
     const budget = await BudgetModel.findByIdForUser(id, userId);
     if (!budget) throw new AppError('Budget not found', 404);
 
-    const categories = await CategoryModel.findAllForUser(userId, null, true);
+    const allocationCategoryIds = (budget.allocations || []).map((allocation) => allocation.categoryId?.toString());
+    const [categories, actualRows] = await Promise.all([
+      CategoryModel.findByIdsForUser(userId, allocationCategoryIds, true),
+      TransactionModel.sumByCategoriesForMonth(userId, budget.monthKey, allocationCategoryIds),
+    ]);
     const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
+    const actualByCategory = new Map(actualRows.map((row) => [row._id?.toString(), row.total || 0]));
     const rows = [];
     let totalPlanned = 0;
     let totalActual = 0;
 
     for (const allocation of budget.allocations || []) {
       const categoryId = allocation.categoryId.toString();
-      const actualSpent = await TransactionModel.sumByCategoryForMonth(userId, budget.monthKey, categoryId);
+      const actualSpent = actualByCategory.get(categoryId) || 0;
       const result = calcBudgetAllocation(allocation, actualSpent, allocation.rolledOverAmount || 0);
       const nextRollover = calcRollover(allocation, actualSpent, allocation.rolloverMode);
       totalPlanned += result.planned;
@@ -341,6 +353,7 @@ export const BudgetService = {
     };
 
     await AuditService.log('budgetMonth', monthKey, 'reset-month', baseResult, result, userId);
+    invalidateUserScopedCache(userId);
     return result;
   },
 
@@ -439,6 +452,7 @@ export const BudgetService = {
         result,
         userId
       );
+      invalidateUserScopedCache(userId);
     }
 
     return result;
@@ -456,6 +470,7 @@ export const BudgetService = {
       closedAt: new Date(),
     });
     await AuditService.log('budget', id, 'close', budget, performance.totals, userId);
+    invalidateUserScopedCache(userId);
     return serializeBudget(closed);
   },
 

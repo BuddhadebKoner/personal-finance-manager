@@ -4,10 +4,11 @@ import { categoriesApi } from "@/features/categories/api/categories.api";
 import { queryKeys } from "@/lib/query-keys";
 import type { QueryParams } from "@/types/api.types";
 
-export function useCategories(params?: QueryParams) {
+export function useCategories(params?: QueryParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.categories.list(params),
     queryFn: ({ signal }) => categoriesApi.list({ params, signal }),
+    enabled: options?.enabled ?? true,
   });
 }
 

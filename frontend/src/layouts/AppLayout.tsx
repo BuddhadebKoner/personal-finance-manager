@@ -8,6 +8,7 @@ import {
   Menu,
   Moon,
   PiggyBank,
+  Plus,
   ReceiptText,
   Repeat2,
   Settings,
@@ -22,6 +23,7 @@ import { useEffect, useState } from "react";
 
 import { useTheme } from "@/contexts/theme-context";
 import { useCurrentUser, useLogout } from "@/features/api-hooks";
+import { TransactionCreateDialog } from "@/features/transactions/components/TransactionCreateDialog";
 
 interface AppLayoutProps {
   onLogout: () => void;
@@ -39,7 +41,6 @@ const primaryNav: NavEntry[] = [
   { to: "/activity", label: "Activity", icon: ReceiptText },
   { to: "/budgets", label: "Budgets", icon: PiggyBank },
   { to: "/accounts", label: "Accounts", icon: WalletCards },
-  { to: "/more", label: "More", icon: Menu },
 ];
 
 const secondaryNav: NavEntry[] = [
@@ -111,16 +112,6 @@ export function AppLayout({ onLogout }: AppLayoutProps) {
       <div className="app-frame">
         <header className="app-topbar">
           <div className="app-topbar__identity">
-            <button
-              aria-controls="mobile-navigation"
-              aria-expanded={isMobileMenuOpen}
-              aria-label="Open navigation"
-              className="icon-button mobile-menu-button"
-              type="button"
-              onClick={() => setIsMobileMenuOpen(true)}
-            >
-              <Menu aria-hidden="true" size={18} />
-            </button>
             <div className="app-topbar__user">
               <strong>{username}</strong>
               <span>Asia/Kolkata - INR</span>
@@ -201,12 +192,36 @@ export function AppLayout({ onLogout }: AppLayoutProps) {
       </div>
 
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {primaryNav.map(({ to, label, icon: Icon, end }) => (
-          <NavLink className="mobile-nav__item" end={end} key={to} to={to}>
-            <Icon aria-hidden="true" size={19} />
-            <span>{label}</span>
-          </NavLink>
-        ))}
+        <NavLink className="mobile-nav__item" end to="/">
+          <Home aria-hidden="true" size={19} />
+          <span>Home</span>
+        </NavLink>
+        <NavLink className="mobile-nav__item" to="/activity">
+          <ReceiptText aria-hidden="true" size={19} />
+          <span>Activity</span>
+        </NavLink>
+        <TransactionCreateDialog
+          trigger={
+            <button className="mobile-nav__add" type="button" aria-label="Add transaction">
+              <Plus aria-hidden="true" size={26} />
+            </button>
+          }
+        />
+        <NavLink className="mobile-nav__item" to="/budgets">
+          <PiggyBank aria-hidden="true" size={19} />
+          <span>Budgets</span>
+        </NavLink>
+        <button
+          aria-controls="mobile-navigation"
+          aria-expanded={isMobileMenuOpen}
+          aria-label="Open navigation menu"
+          className="mobile-nav__item mobile-nav__menu"
+          type="button"
+          onClick={() => setIsMobileMenuOpen(true)}
+        >
+          <Menu aria-hidden="true" size={19} />
+          <span>Menu</span>
+        </button>
       </nav>
     </div>
   );

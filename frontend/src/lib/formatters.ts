@@ -63,6 +63,13 @@ export function formatCurrency(value: unknown) {
   }).format(toNumber(value));
 }
 
+export function formatAccountOptionLabel(account: UnknownRecord) {
+  const name = getString(account, "name", "Account");
+  const balance = asRecord(account).currentBalance ?? asRecord(account).openingBalance ?? 0;
+
+  return `${name} - ${formatCurrency(balance)}`;
+}
+
 export function formatNumber(value: unknown) {
   return new Intl.NumberFormat("en-IN", {
     maximumFractionDigits: 0,
@@ -99,4 +106,14 @@ export function currentMonthYear() {
 
 export function todayInputValue() {
   return new Date().toISOString().slice(0, 10);
+}
+
+export function dateInputValue(value: unknown) {
+  const raw = toStringValue(value);
+  if (!raw) return "";
+
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw.slice(0, 10);
+
+  return date.toISOString().slice(0, 10);
 }

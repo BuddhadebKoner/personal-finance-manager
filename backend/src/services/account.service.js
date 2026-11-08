@@ -1,6 +1,6 @@
 import { AccountModel } from '../models/account.model.js';
 import { AuditService } from './audit.service.js';
-import { cache, } from '../utils/cache.utils.js';
+import { cache, invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { p, r } from '../utils/decimal.utils.js';
 import { AppError } from '../utils/response.utils.js';
 import { CACHE_KEYS, ACCOUNT_TYPES } from '../constants/index.js';
@@ -46,7 +46,7 @@ export const AccountService = {
 
     const account = await AccountModel.create(doc);
     await AuditService.log('account', account._id, 'create', null, doc, userId);
-    cache.del(CACHE_KEYS.ACCOUNTS(userId));
+    invalidateUserScopedCache(userId);
     return serialize(account);
   },
 
@@ -62,7 +62,7 @@ export const AccountService = {
 
     const updated = await AccountModel.updateById(id, update, { userId });
     await AuditService.log('account', id, 'update', existing, update, userId);
-    cache.del(CACHE_KEYS.ACCOUNTS(userId));
+    invalidateUserScopedCache(userId);
     return serialize(updated);
   },
 
@@ -73,11 +73,11 @@ export const AccountService = {
 
     const updated = await AccountModel.archiveById(id, { userId });
     await AuditService.log('account', id, 'archive', existing, { status: 'archived' }, userId);
-    cache.del(CACHE_KEYS.ACCOUNTS(userId));
+    invalidateUserScopedCache(userId);
     return serialize(updated);
   },
 
   async invalidateCache(userId) {
-    cache.del(CACHE_KEYS.ACCOUNTS(userId));
+    invalidateUserScopedCache(userId);
   },
 };

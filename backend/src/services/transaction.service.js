@@ -3,10 +3,10 @@ import { TransactionModel } from '../models/transaction.model.js';
 import { AccountModel } from '../models/account.model.js';
 import { CategoryModel } from '../models/category.model.js';
 import { AuditService } from './audit.service.js';
-import { cache } from '../utils/cache.utils.js';
+import { invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { p, r } from '../utils/decimal.utils.js';
 import { AppError } from '../utils/response.utils.js';
-import { TRANSACTION_TYPES, PAYMENT_METHODS, CACHE_KEYS } from '../constants/index.js';
+import { TRANSACTION_TYPES, PAYMENT_METHODS } from '../constants/index.js';
 import {
   requireFields,
   validateEnum,
@@ -52,9 +52,7 @@ function serializeAccountDeltas(deltas) {
 }
 
 function invalidateTransactionCaches(userId) {
-  cache.del(CACHE_KEYS.ACCOUNTS(userId));
-  cache.delPattern(`dashboard:${userId}`);
-  cache.delPattern(`budget:${userId}`);
+  invalidateUserScopedCache(userId);
 }
 
 export const TransactionService = {
@@ -194,8 +192,7 @@ export const TransactionService = {
 
     const updated = await TransactionModel.updateById(id, update, { userId });
     await AuditService.log('transaction', id, 'update', existing, update, userId);
-    cache.delPattern(`dashboard:${userId}`);
-    cache.delPattern(`budget:${userId}`);
+    invalidateTransactionCaches(userId);
     return serialize(updated);
   },
 

@@ -66,5 +66,9 @@ class InMemoryCache {
 
 export const cache = new InMemoryCache();
 
+export function invalidateUserScopedCache(userId) {
+  cache.delPattern(`:${userId}`);
+}
+
 // Periodic cleanup every 5 minutes
 setInterval(() => cache.cleanup(), 300000).unref();

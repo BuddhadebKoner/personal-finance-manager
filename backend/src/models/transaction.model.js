@@ -54,6 +54,52 @@ export const TransactionModel = {
     return base.aggregate(pipeline);
   },
 
+  async dashboardSummary(userId, start, end) {
+    const pipeline = [
+      {
+        $match: {
+          userId,
+          date: { $gte: start, $lte: end },
+          status: { $ne: 'deleted' },
+        },
+      },
+      {
+        $facet: {
+          totalsByType: [
+            {
+              $group: {
+                _id: '$type',
+                total: { $sum: '$amount' },
+                count: { $sum: 1 },
+              },
+            },
+          ],
+          incomeByStatus: [
+            { $match: { type: 'income' } },
+            {
+              $group: {
+                _id: '$status',
+                total: { $sum: '$amount' },
+              },
+            },
+          ],
+          expenseCategories: [
+            { $match: { type: 'expense' } },
+            { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
+            { $sort: { total: -1 } },
+          ],
+        },
+      },
+    ];
+
+    const [summary = {}] = await base.aggregate(pipeline);
+    return {
+      totalsByType: summary.totalsByType || [],
+      incomeByStatus: summary.incomeByStatus || [],
+      expenseCategories: summary.expenseCategories || [],
+    };
+  },
+
   async sumByCategoryForMonth(userId, monthKey, categoryId) {
     const pipeline = [
       {
@@ -69,6 +115,25 @@ export const TransactionModel = {
     ];
     const result = await base.aggregate(pipeline);
     return result[0]?.total || 0;
+  },
+
+  async sumByCategoriesForMonth(userId, monthKey, categoryIds = []) {
+    const ids = categoryIds.filter(Boolean).map((id) => new ObjectId(id));
+    if (ids.length === 0) return [];
+
+    const pipeline = [
+      {
+        $match: {
+          userId,
+          budgetMonth: monthKey,
+          categoryId: { $in: ids },
+          type: { $in: ['expense', 'loan-payment', 'savings', 'investment'] },
+          status: { $ne: 'deleted' },
+        },
+      },
+      { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
+    ];
+    return base.aggregate(pipeline);
   },
 
   async getMonthlyTotals(userId, months) {

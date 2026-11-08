@@ -45,6 +45,7 @@ export async function ensureIndexes() {
     _db.collection('transactions').createIndexes([
       { key: { userId: 1, date: -1 } },
       { key: { userId: 1, budgetMonth: 1 } },
+      { key: { userId: 1, budgetMonth: 1, categoryId: 1, type: 1, status: 1 } },
       { key: { userId: 1, type: 1, date: -1 } },
       { key: { userId: 1, accountId: 1, date: -1 } },
       { key: { userId: 1, categoryId: 1, date: -1 } },

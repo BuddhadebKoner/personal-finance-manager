@@ -71,6 +71,7 @@ export const CACHE_KEYS = {
   CATEGORIES: (uid) => `categories:${uid}`,
   CATEGORIES_TREE: (uid) => `categories-tree:${uid}`,
   DASHBOARD: (uid, m, y) => `dashboard:${uid}:${m}:${y}`,
+  DASHBOARD_HEALTH: (uid, m, y) => `dashboard-health:${uid}:${m}:${y}`,
   BUDGET: (uid, m, y) => `budget:${uid}:${m}:${y}`,
   NET_WORTH: (uid) => `net-worth:${uid}`,
 };

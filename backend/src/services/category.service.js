@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { CategoryModel } from '../models/category.model.js';
 import { AuditService } from './audit.service.js';
-import { cache } from '../utils/cache.utils.js';
+import { cache, invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { AppError } from '../utils/response.utils.js';
 import { CACHE_KEYS, CATEGORY_TYPES } from '../constants/index.js';
 import {
@@ -110,6 +110,6 @@ export const CategoryService = {
   },
 
   _invalidateCache(userId) {
-    cache.delPattern(`:${userId}`);
+    invalidateUserScopedCache(userId);
   },
 };

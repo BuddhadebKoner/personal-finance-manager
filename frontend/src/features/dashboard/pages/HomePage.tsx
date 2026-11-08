@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Eye, EyeOff } from "lucide-react";
 
 import { PageHeader, SectionTitle, Surface } from "@/components/shared/page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
@@ -22,6 +24,8 @@ import {
 export function HomePage() {
   const overview = useDashboardOverview();
   const health = useDashboardFinancialHealth();
+  const [showBudgetRemaining, setShowBudgetRemaining] = useState(false);
+  const [showNetWorth, setShowNetWorth] = useState(false);
 
   if (overview.isLoading) return <LoadingState label="Loading overview" />;
 
@@ -53,13 +57,7 @@ export function HomePage() {
     <div className="page-stack">
       <PageHeader
         title="Home"
-        description="Current month position, budget progress, recent transactions, and warnings."
-        action={
-          <Link className="button button--primary" to="/activity">
-            Add transaction
-          </Link>
-        }
-      />
+        description="Current month position, budget progress, recent transactions, and warnings." />
 
       <section className="stats-grid" aria-label="Financial summary">
         <StatCard
@@ -80,14 +78,34 @@ export function HomePage() {
         />
         <StatCard
           label="Budget remaining"
-          value={formatCurrency(getNumber(overview.data, "budget.remaining"))}
-          hint={formatPercent(budgetUtilization)}
+          value={showBudgetRemaining ? formatCurrency(getNumber(overview.data, "budget.remaining")) : "Hidden"}
+          hint={showBudgetRemaining ? formatPercent(budgetUtilization) : "Private until you show it"}
           tone={budgetUtilization >= 100 ? "danger" : budgetUtilization >= 80 ? "warning" : "default"}
+          pressed={showBudgetRemaining}
+          ariaLabel={showBudgetRemaining ? "Hide budget remaining" : "Show budget remaining"}
+          className={!showBudgetRemaining ? "stat-card--private" : undefined}
+          meta={
+            <>
+              {showBudgetRemaining ? <EyeOff aria-hidden="true" size={13} /> : <Eye aria-hidden="true" size={13} />}
+              {showBudgetRemaining ? "Hide" : "Show"}
+            </>
+          }
+          onClick={() => setShowBudgetRemaining((value) => !value)}
         />
         <StatCard
           label="Net worth"
-          value={formatCurrency(getNumber(overview.data, "netWorth.netWorth"))}
-          hint="Assets minus liabilities"
+          value={showNetWorth ? formatCurrency(getNumber(overview.data, "netWorth.netWorth")) : "Hidden"}
+          hint={showNetWorth ? "Assets minus liabilities" : "Private until you show it"}
+          pressed={showNetWorth}
+          ariaLabel={showNetWorth ? "Hide net worth" : "Show net worth"}
+          className={!showNetWorth ? "stat-card--private" : undefined}
+          meta={
+            <>
+              {showNetWorth ? <EyeOff aria-hidden="true" size={13} /> : <Eye aria-hidden="true" size={13} />}
+              {showNetWorth ? "Hide" : "Show"}
+            </>
+          }
+          onClick={() => setShowNetWorth((value) => !value)}
         />
         <StatCard
           label="Savings rate"

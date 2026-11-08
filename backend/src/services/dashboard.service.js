@@ -8,33 +8,22 @@ import { BudgetService } from './budget.service.js';
 import { r, percentage } from '../utils/decimal.utils.js';
 import { getCurrentMonth, getMonthBoundaries, formatMonthKey, monthsAgo } from '../utils/date.utils.js';
 import { validateMonthYear } from '../validators/common.validator.js';
-import {
-  calcDebtPayments,
-  calcExpectedIncome,
-  calcInvestmentContributions,
-  calcNetWorth,
-  calcReceivedIncome,
-  calcSavingsContributions,
-  calcTotalExpenses,
-  calcTotalIncome,
-} from './calculation.service.js';
+import { calcNetWorth } from './calculation.service.js';
+import { cache } from '../utils/cache.utils.js';
+import { CACHE_KEYS } from '../constants/index.js';
 
 function periodFromQuery(query = {}) {
   if (query.month || query.year) return validateMonthYear(query);
   return getCurrentMonth();
 }
 
-function externalOutflow(transactions) {
-  return transactions
-    .filter((t) => ['expense', 'savings', 'investment', 'loan-payment'].includes(t.type))
-    .reduce((sum, t) => sum + t.amount, 0);
+function totalFrom(rows = [], key) {
+  return rows.find((row) => row._id === key)?.total || 0;
 }
 
-async function categoryRows(userId, start, end) {
-  const [rows, categories] = await Promise.all([
-    TransactionModel.sumByCategory(userId, start, end),
-    CategoryModel.findAllForUser(userId, null, true),
-  ]);
+async function categoryRows(userId, rows = []) {
+  const categoryIds = rows.map((row) => row._id?.toString?.()).filter(Boolean);
+  const categories = await CategoryModel.findByIdsForUser(userId, categoryIds, true);
   const names = new Map(categories.map((c) => [c._id.toString(), c.name]));
   return rows.map((row) => ({
     categoryId: row._id?.toString?.() || 'uncategorised',
@@ -43,12 +32,55 @@ async function categoryRows(userId, start, end) {
   }));
 }
 
+function buildFinancialHealth({
+  period,
+  receivedIncome,
+  expenses,
+  budget,
+  savingsRate,
+  netWorth,
+}) {
+  const warnings = [];
+  if (receivedIncome > 0 && expenses > receivedIncome) {
+    warnings.push({ type: 'negative-cash-flow', message: 'Expenses exceed received income for this period' });
+  }
+  if (!budget) warnings.push({ type: 'missing-budget', message: 'No budget is configured for this period' });
+  if (budget?.overAllocated) warnings.push({ type: 'over-allocation', message: 'Budget allocations exceed income allocation' });
+  if (netWorth < 0) warnings.push({ type: 'negative-net-worth', message: 'Liabilities exceed assets' });
+
+  return {
+    period,
+    score: Math.max(0, 100 - warnings.length * 20),
+    warnings,
+    metrics: {
+      savingsRate,
+      budgetUtilization: budget?.utilization || 0,
+      netWorth,
+    },
+  };
+}
+
+function financialHealthFromOverview(overview) {
+  return buildFinancialHealth({
+    period: overview.period,
+    receivedIncome: overview.income.received,
+    expenses: overview.expenses.total,
+    budget: overview.budget,
+    savingsRate: overview.savings.rate,
+    netWorth: overview.netWorth.netWorth,
+  });
+}
+
 export const DashboardService = {
   async overview(userId, query = {}) {
     const { month, year } = periodFromQuery(query);
+    const cacheKey = CACHE_KEYS.DASHBOARD(userId, month, year);
+    const cached = cache.get(cacheKey);
+    if (cached) return cached;
+
     const { start, end } = getMonthBoundaries(month, year);
-    const [transactions, budget, cashBalance, loanOutstanding, investments, recentTransactions] = await Promise.all([
-      TransactionModel.findByDateRange(userId, start, end),
+    const [transactionSummary, budget, cashBalance, loanOutstanding, investments, recentTransactions] = await Promise.all([
+      TransactionModel.dashboardSummary(userId, start, end),
       BudgetModel.findForMonth(userId, month, year),
       AccountModel.sumAllBalances(userId),
       LoanModel.sumOutstanding(userId),
@@ -56,23 +88,27 @@ export const DashboardService = {
       TransactionModel.findRecent(userId, 10),
     ]);
 
-    const income = calcTotalIncome(transactions);
-    const receivedIncome = calcReceivedIncome(transactions);
-    const expectedIncome = calcExpectedIncome(transactions);
-    const expenses = calcTotalExpenses(transactions);
-    const debtPayments = calcDebtPayments(transactions);
-    const savings = calcSavingsContributions(transactions);
-    const investmentContributions = calcInvestmentContributions(transactions);
-    const outflow = externalOutflow(transactions);
+    const totals = transactionSummary.totalsByType;
+    const income = totalFrom(totals, 'income');
+    const expectedIncome = totalFrom(transactionSummary.incomeByStatus, 'expected');
+    const receivedIncome = income - expectedIncome;
+    const expenses = totalFrom(totals, 'expense');
+    const debtPayments = totalFrom(totals, 'loan-payment');
+    const savings = totalFrom(totals, 'savings');
+    const investmentContributions = totalFrom(totals, 'investment');
+    const outflow = expenses + savings + investmentContributions + debtPayments;
     const assets = [cashBalance, investments.currentValuation || 0];
     const liabilities = [(loanOutstanding.totalPrincipal || 0) + (loanOutstanding.totalUnpaidInterest || 0)];
     const netWorth = calcNetWorth(assets, liabilities);
-    const budgetPerformance = budget ? await BudgetService.getPerformance(userId, budget._id.toString()) : null;
+    const [budgetPerformance, expenseCategories] = await Promise.all([
+      budget ? BudgetService.getPerformance(userId, budget._id.toString()) : null,
+      categoryRows(userId, transactionSummary.expenseCategories),
+    ]);
 
-    return {
+    const overview = {
       period: { month, year, monthKey: formatMonthKey(month, year) },
       income: { total: r(income), received: r(receivedIncome), expected: r(expectedIncome) },
-      expenses: { total: r(expenses), byCategory: await categoryRows(userId, start, end) },
+      expenses: { total: r(expenses), byCategory: expenseCategories },
       budget: budgetPerformance
         ? {
             allocated: budgetPerformance.totals.planned,
@@ -107,6 +143,9 @@ export const DashboardService = {
       },
       recentTransactions: recentTransactions.map((t) => ({ ...t, amount: r(t.amount || 0) })),
     };
+
+    cache.set(cacheKey, overview);
+    return overview;
   },
 
   async cashFlow(userId, query = {}) {
@@ -143,7 +182,8 @@ export const DashboardService = {
   async categoryBreakdown(userId, query = {}) {
     const { month, year } = periodFromQuery(query);
     const { start, end } = getMonthBoundaries(month, year);
-    return { period: { month, year }, categories: await categoryRows(userId, start, end) };
+    const rows = await TransactionModel.sumByCategory(userId, start, end);
+    return { period: { month, year }, categories: await categoryRows(userId, rows) };
   },
 
   async netWorth(userId) {
@@ -166,23 +206,48 @@ export const DashboardService = {
   },
 
   async financialHealth(userId, query = {}) {
-    const overview = await this.overview(userId, query);
-    const warnings = [];
-    if (overview.income.received > 0 && overview.expenses.total > overview.income.received) {
-      warnings.push({ type: 'negative-cash-flow', message: 'Expenses exceed received income for this period' });
-    }
-    if (!overview.budget) warnings.push({ type: 'missing-budget', message: 'No budget is configured for this period' });
-    if (overview.budget?.overAllocated) warnings.push({ type: 'over-allocation', message: 'Budget allocations exceed income allocation' });
-    if (overview.netWorth.netWorth < 0) warnings.push({ type: 'negative-net-worth', message: 'Liabilities exceed assets' });
-    return {
-      period: overview.period,
-      score: Math.max(0, 100 - warnings.length * 20),
-      warnings,
-      metrics: {
-        savingsRate: overview.savings.rate,
-        budgetUtilization: overview.budget?.utilization || 0,
-        netWorth: overview.netWorth.netWorth,
-      },
-    };
+    const { month, year } = periodFromQuery(query);
+    const overviewCacheKey = CACHE_KEYS.DASHBOARD(userId, month, year);
+    const cachedOverview = cache.get(overviewCacheKey);
+    if (cachedOverview) return financialHealthFromOverview(cachedOverview);
+
+    const healthCacheKey = CACHE_KEYS.DASHBOARD_HEALTH(userId, month, year);
+    const cachedHealth = cache.get(healthCacheKey);
+    if (cachedHealth) return cachedHealth;
+
+    const { start, end } = getMonthBoundaries(month, year);
+    const [transactionSummary, budget, cashBalance, loanOutstanding, investments] = await Promise.all([
+      TransactionModel.dashboardSummary(userId, start, end),
+      BudgetModel.findForMonth(userId, month, year),
+      AccountModel.sumAllBalances(userId),
+      LoanModel.sumOutstanding(userId),
+      InvestmentModel.totalValuation(userId),
+    ]);
+
+    const income = totalFrom(transactionSummary.totalsByType, 'income');
+    const expectedIncome = totalFrom(transactionSummary.incomeByStatus, 'expected');
+    const receivedIncome = income - expectedIncome;
+    const expenses = totalFrom(transactionSummary.totalsByType, 'expense');
+    const savings = totalFrom(transactionSummary.totalsByType, 'savings');
+    const budgetPerformance = budget ? await BudgetService.getPerformance(userId, budget._id.toString()) : null;
+    const liabilities = (loanOutstanding.totalPrincipal || 0) + (loanOutstanding.totalUnpaidInterest || 0);
+    const netWorth = calcNetWorth([cashBalance, investments.currentValuation || 0], [liabilities]);
+
+    const health = buildFinancialHealth({
+      period: { month, year, monthKey: formatMonthKey(month, year) },
+      receivedIncome,
+      expenses,
+      budget: budgetPerformance
+        ? {
+            utilization: budgetPerformance.totals.utilization,
+            overAllocated: budgetPerformance.totals.overAllocated,
+          }
+        : null,
+      savingsRate: percentage(savings, receivedIncome),
+      netWorth: r(netWorth.netWorth),
+    });
+
+    cache.set(healthCacheKey, health);
+    return health;
   },
 };

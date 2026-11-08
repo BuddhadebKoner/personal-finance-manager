@@ -4,10 +4,16 @@ import { dashboardApi } from "@/features/dashboard/api/dashboard.api";
 import { queryKeys } from "@/lib/query-keys";
 import type { QueryParams } from "@/types/api.types";
 
+const dashboardRealtimeOptions = {
+  staleTime: 60_000,
+  gcTime: 10 * 60_000,
+};
+
 export function useDashboardOverview(params?: QueryParams) {
   return useQuery({
     queryKey: queryKeys.dashboard.overview(params),
     queryFn: ({ signal }) => dashboardApi.overview({ params, signal }),
+    ...dashboardRealtimeOptions,
   });
 }
 
@@ -50,5 +56,6 @@ export function useDashboardFinancialHealth(params?: QueryParams) {
   return useQuery({
     queryKey: queryKeys.dashboard.financialHealth(params),
     queryFn: ({ signal }) => dashboardApi.financialHealth({ params, signal }),
+    ...dashboardRealtimeOptions,
   });
 }

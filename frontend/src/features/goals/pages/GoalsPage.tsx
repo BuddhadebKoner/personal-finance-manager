@@ -1,22 +1,40 @@
 import { useState, type FormEvent } from "react";
+import { Edit3, Plus } from "lucide-react";
 
 import { PageHeader, SectionTitle, Surface } from "@/components/shared/page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
 import { ProgressBar, StatCard } from "@/components/shared/stat-card";
-import { formatCurrency, formatDate, getNumber, getString } from "@/lib/formatters";
-import type { FinancialGoalPayload } from "@/types/finance.types";
-import { useCreateGoal, useGoals } from "@/features/api-hooks";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { dateInputValue, formatCurrency, formatDate, getNumber, getString } from "@/lib/formatters";
+import type { FinancialGoal, FinancialGoalPayload } from "@/types/finance.types";
+import { useCreateGoal, useGoals, useUpdateGoal } from "@/features/api-hooks";
+
+const emptyGoalForm: FinancialGoalPayload = {
+  name: "",
+  targetAmount: 0,
+  currentAmount: 0,
+  monthlyContribution: 0,
+  targetDate: "",
+};
+const goalStatuses = ["active", "completed", "paused", "cancelled"];
 
 export function GoalsPage() {
   const goals = useGoals();
   const createGoal = useCreateGoal();
-  const [form, setForm] = useState<FinancialGoalPayload>({
-    name: "",
-    targetAmount: 0,
-    currentAmount: 0,
-    monthlyContribution: 0,
-    targetDate: "",
-  });
+  const updateGoal = useUpdateGoal();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<FinancialGoal | null>(null);
+  const [form, setForm] = useState<FinancialGoalPayload>(emptyGoalForm);
+  const [editForm, setEditForm] = useState<FinancialGoalPayload>(emptyGoalForm);
 
   const totalTarget = (goals.data ?? []).reduce((sum, goal) => sum + Number(goal.targetAmount ?? 0), 0);
   const totalSaved = (goals.data ?? []).reduce((sum, goal) => sum + Number(goal.currentAmount ?? 0), 0);
@@ -24,14 +42,128 @@ export function GoalsPage() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     createGoal.mutate(form, {
-      onSuccess: () =>
-        setForm({ name: "", targetAmount: 0, currentAmount: 0, monthlyContribution: 0, targetDate: "" }),
+      onSuccess: () => {
+        setForm(emptyGoalForm);
+        setCreateOpen(false);
+      },
     });
+  }
+
+  function openEdit(goal: FinancialGoal) {
+    setEditingGoal(goal);
+    setEditForm({
+      name: goal.name,
+      targetAmount: goal.targetAmount,
+      currentAmount: goal.currentAmount ?? 0,
+      monthlyContribution: getNumber(goal, "monthlyContribution"),
+      targetDate: dateInputValue(goal.targetDate),
+      status: goal.status ?? "active",
+      notes: getString(goal, "notes"),
+    });
+  }
+
+  function handleEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingGoal) return;
+
+    updateGoal.mutate(
+      {
+        id: editingGoal._id,
+        data: editForm,
+      },
+      {
+        onSuccess: () => setEditingGoal(null),
+      }
+    );
+  }
+
+  function renderGoalForm({
+    value,
+    onChange,
+    isPending,
+    submitLabel,
+    showStatus = false,
+  }: {
+    value: FinancialGoalPayload;
+    onChange: (value: FinancialGoalPayload) => void;
+    isPending: boolean;
+    submitLabel: string;
+    showStatus?: boolean;
+  }) {
+    return (
+      <>
+        <label>
+          Name
+          <input required value={getString(value, "name")} onChange={(event) => onChange({ ...value, name: event.target.value })} />
+        </label>
+        <label>
+          Target amount
+          <input min="1" required type="number" value={getNumber(value, "targetAmount")} onChange={(event) => onChange({ ...value, targetAmount: Number(event.target.value) })} />
+        </label>
+        <label>
+          Current saved
+          <input min="0" type="number" value={getNumber(value, "currentAmount")} onChange={(event) => onChange({ ...value, currentAmount: Number(event.target.value) })} />
+        </label>
+        <label>
+          Monthly contribution
+          <input min="0" type="number" value={getNumber(value, "monthlyContribution")} onChange={(event) => onChange({ ...value, monthlyContribution: Number(event.target.value) })} />
+        </label>
+        <label>
+          Target date
+          <input type="date" value={getString(value, "targetDate")} onChange={(event) => onChange({ ...value, targetDate: event.target.value })} />
+        </label>
+        {showStatus ? (
+          <label>
+            Status
+            <select value={getString(value, "status", "active")} onChange={(event) => onChange({ ...value, status: event.target.value })}>
+              {goalStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+            </select>
+          </label>
+        ) : null}
+        <DialogFooter className="form-grid__wide">
+          <DialogClose asChild>
+            <button className="button button--secondary" type="button">
+              Cancel
+            </button>
+          </DialogClose>
+          <button className="button button--primary" disabled={isPending} type="submit">
+            {isPending ? "Saving..." : submitLabel}
+          </button>
+        </DialogFooter>
+      </>
+    );
   }
 
   return (
     <div className="page-stack">
-      <PageHeader title="Savings Goals" description="Track target amounts, current savings, and deadlines." />
+      <PageHeader
+        title="Savings Goals"
+        description="Track target amounts, current savings, and deadlines."
+        action={
+          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            <DialogTrigger asChild>
+              <button className="button button--primary" type="button">
+                <Plus aria-hidden="true" size={16} />
+                Create goal
+              </button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Create goal</DialogTitle>
+                <DialogDescription>Set a target amount, saved amount, and deadline.</DialogDescription>
+              </DialogHeader>
+              <form className="form-grid" onSubmit={handleSubmit}>
+                {renderGoalForm({
+                  value: form,
+                  onChange: setForm,
+                  isPending: createGoal.isPending,
+                  submitLabel: "Create goal",
+                })}
+              </form>
+            </DialogContent>
+          </Dialog>
+        }
+      />
 
       <section className="stats-grid">
         <StatCard label="Saved" value={formatCurrency(totalSaved)} />
@@ -39,33 +171,7 @@ export function GoalsPage() {
         <StatCard label="Goals" value={goals.data?.length ?? 0} />
       </section>
 
-      <div className="content-grid">
-        <Surface>
-          <SectionTitle title="Create goal" />
-          <form className="form-grid" onSubmit={handleSubmit}>
-            <label>
-              Name
-              <input required value={getString(form, "name")} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} />
-            </label>
-            <label>
-              Target amount
-              <input min="1" required type="number" value={getNumber(form, "targetAmount")} onChange={(event) => setForm((current) => ({ ...current, targetAmount: Number(event.target.value) }))} />
-            </label>
-            <label>
-              Current saved
-              <input min="0" type="number" value={getNumber(form, "currentAmount")} onChange={(event) => setForm((current) => ({ ...current, currentAmount: Number(event.target.value) }))} />
-            </label>
-            <label>
-              Target date
-              <input type="date" value={getString(form, "targetDate")} onChange={(event) => setForm((current) => ({ ...current, targetDate: event.target.value }))} />
-            </label>
-            <button className="button button--primary form-grid__wide" disabled={createGoal.isPending} type="submit">
-              {createGoal.isPending ? "Saving..." : "Create goal"}
-            </button>
-          </form>
-        </Surface>
-
-        <Surface>
+      <Surface>
           <SectionTitle title="Goals" />
           {goals.isLoading ? <LoadingState label="Loading goals" /> : null}
           {goals.isError ? <ErrorState error={goals.error} title="Could not load goals" onRetry={() => void goals.refetch()} /> : null}
@@ -82,7 +188,17 @@ export function GoalsPage() {
                       <strong>{goal.name}</strong>
                       <small>{formatDate(goal.targetDate)} - {goal.status}</small>
                     </span>
-                    <b>{formatCurrency(goal.currentAmount)} / {formatCurrency(goal.targetAmount)}</b>
+                    <div className="row-actions">
+                      <b>{formatCurrency(goal.currentAmount)} / {formatCurrency(goal.targetAmount)}</b>
+                      <button
+                        aria-label={`Edit ${goal.name}`}
+                        className="icon-button"
+                        type="button"
+                        onClick={() => openEdit(goal)}
+                      >
+                        <Edit3 aria-hidden="true" size={16} />
+                      </button>
+                    </div>
                   </div>
                   <ProgressBar value={progress} label={`${goal.name} progress`} />
                 </article>
@@ -90,7 +206,24 @@ export function GoalsPage() {
             })}
           </div>
         </Surface>
-      </div>
+
+      <Dialog open={Boolean(editingGoal)} onOpenChange={(open) => !open && setEditingGoal(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit goal</DialogTitle>
+            <DialogDescription>Update goal target, savings, deadline, and status.</DialogDescription>
+          </DialogHeader>
+          <form className="form-grid" onSubmit={handleEdit}>
+            {renderGoalForm({
+              value: editForm,
+              onChange: setEditForm,
+              isPending: updateGoal.isPending,
+              submitLabel: "Save changes",
+              showStatus: true,
+            })}
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

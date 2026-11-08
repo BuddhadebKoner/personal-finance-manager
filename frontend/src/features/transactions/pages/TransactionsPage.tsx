@@ -1,35 +1,37 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { Filter, Plus } from "lucide-react";
+import { Edit3, Filter, Plus } from "lucide-react";
 
 import { PageHeader, SectionTitle, Surface } from "@/components/shared/page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
 import { StatCard } from "@/components/shared/stat-card";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogClose,
+} from "@/components/ui/dialog";
+import { TransactionCreateDialog, transactionTypes } from "@/features/transactions/components/TransactionCreateDialog";
+import {
+  dateInputValue,
+  formatAccountOptionLabel,
   formatCurrency,
   formatDate,
   getNumber,
   toId,
   todayInputValue,
 } from "@/lib/formatters";
-import type { Account, Category, TransactionPayload } from "@/types/finance.types";
+import type { Account, Category, Transaction, TransactionPayload } from "@/types/finance.types";
 import type { QueryParams } from "@/types/api.types";
 import {
   useAccounts,
   useCategories,
-  useCreateTransaction,
   useTransactionSummary,
   useTransactions,
+  useUpdateTransaction,
 } from "@/features/api-hooks";
-
-const transactionTypes = [
-  "expense",
-  "income",
-  "transfer",
-  "savings",
-  "investment",
-  "loan-payment",
-  "loan-disbursement",
-];
 
 function cleanParams(params: QueryParams) {
   return Object.fromEntries(
@@ -42,6 +44,7 @@ export function TransactionsPage() {
   const [search, setSearch] = useState("");
   const [accountId, setAccountId] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const params = useMemo(
     () => cleanParams({ page: 1, limit: 20, type, search, accountId, categoryId }),
     [accountId, categoryId, search, type]
@@ -51,43 +54,42 @@ export function TransactionsPage() {
   const summary = useTransactionSummary(params);
   const accounts = useAccounts();
   const categories = useCategories();
-  const createTransaction = useCreateTransaction();
-
-  const [form, setForm] = useState<TransactionPayload>({
-    type: "expense",
-    amount: 0,
+  const updateTransaction = useUpdateTransaction();
+  const [editForm, setEditForm] = useState<TransactionPayload>({
     date: todayInputValue(),
-    accountId: "",
     categoryId: "",
-    toAccountId: "",
     description: "",
+    notes: "",
   });
 
-  function updateForm(key: keyof TransactionPayload, value: string | number) {
-    setForm((current) => ({ ...current, [key]: value }));
+  function openEdit(transaction: Transaction) {
+    setEditingTransaction(transaction);
+    setEditForm({
+      date: dateInputValue(transaction.date),
+      categoryId: toId(transaction.categoryId),
+      description: transaction.description ?? "",
+      notes: transaction.notes ?? "",
+    });
   }
 
-  function handleCreate(event: FormEvent<HTMLFormElement>) {
+  function handleEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const payload: TransactionPayload = {
-      ...form,
-      amount: Number(form.amount),
-      categoryId: form.categoryId || undefined,
-      toAccountId: form.type === "transfer" ? form.toAccountId : undefined,
-    };
+    if (!editingTransaction) return;
 
-    createTransaction.mutate(payload, {
-      onSuccess: () =>
-        setForm({
-          type: "expense",
-          amount: 0,
-          date: todayInputValue(),
-          accountId: "",
-          categoryId: "",
-          toAccountId: "",
-          description: "",
-        }),
-    });
+    updateTransaction.mutate(
+      {
+        id: editingTransaction._id,
+        data: {
+          date: editForm.date,
+          description: editForm.description,
+          notes: editForm.notes,
+          ...(editForm.categoryId ? { categoryId: editForm.categoryId } : {}),
+        },
+      },
+      {
+        onSuccess: () => setEditingTransaction(null),
+      }
+    );
   }
 
   return (
@@ -95,6 +97,16 @@ export function TransactionsPage() {
       <PageHeader
         title="Activity"
         description="Search, filter, create, and review all financial transactions."
+        action={
+          <TransactionCreateDialog
+            trigger={
+              <button className="button button--primary" type="button">
+                <Plus aria-hidden="true" size={16} />
+                Add transaction
+              </button>
+            }
+          />
+        }
       />
 
       <section className="stats-grid" aria-label="Transaction summary">
@@ -108,106 +120,7 @@ export function TransactionsPage() {
         ))}
       </section>
 
-      <div className="content-grid content-grid--wide-left">
-        <Surface>
-          <SectionTitle title="Add transaction" description="Fast entry for income, expenses, transfers, and planning flows." />
-          <form className="form-grid" onSubmit={handleCreate}>
-            <label>
-              Type
-              <select
-                required
-                value={String(form.type)}
-                onChange={(event) => updateForm("type", event.target.value)}
-              >
-                {transactionTypes.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Amount
-              <input
-                min="1"
-                required
-                type="number"
-                value={Number(form.amount)}
-                onChange={(event) => updateForm("amount", event.target.value)}
-              />
-            </label>
-            <label>
-              Date
-              <input
-                required
-                type="date"
-                value={String(form.date)}
-                onChange={(event) => updateForm("date", event.target.value)}
-              />
-            </label>
-            <label>
-              Account
-              <select
-                required
-                value={String(form.accountId)}
-                onChange={(event) => updateForm("accountId", event.target.value)}
-              >
-                <option value="">Select account</option>
-                {(accounts.data ?? []).map((account: Account) => (
-                  <option key={account._id} value={account._id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {form.type === "transfer" ? (
-              <label>
-                To account
-                <select
-                  required
-                  value={String(form.toAccountId ?? "")}
-                  onChange={(event) => updateForm("toAccountId", event.target.value)}
-                >
-                  <option value="">Select destination</option>
-                  {(accounts.data ?? []).map((account: Account) => (
-                    <option key={account._id} value={account._id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <label>
-                Category
-                <select
-                  value={String(form.categoryId ?? "")}
-                  onChange={(event) => updateForm("categoryId", event.target.value)}
-                >
-                  <option value="">Optional category</option>
-                  {(categories.data ?? []).map((category: Category) => (
-                    <option key={category._id} value={category._id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label className="form-grid__wide">
-              Description
-              <input
-                maxLength={500}
-                type="text"
-                value={String(form.description ?? "")}
-                onChange={(event) => updateForm("description", event.target.value)}
-              />
-            </label>
-            <button className="button button--primary form-grid__wide" disabled={createTransaction.isPending} type="submit">
-              <Plus aria-hidden="true" size={16} />
-              {createTransaction.isPending ? "Saving..." : "Save transaction"}
-            </button>
-          </form>
-        </Surface>
-
+      <div className="content-grid">
         <Surface>
           <SectionTitle title="Filters" />
           <div className="filter-stack">
@@ -237,7 +150,7 @@ export function TransactionsPage() {
                 <option value="">All accounts</option>
                 {(accounts.data ?? []).map((account: Account) => (
                   <option key={account._id} value={account._id}>
-                    {account.name}
+                    {formatAccountOptionLabel(account)}
                   </option>
                 ))}
               </select>
@@ -288,11 +201,81 @@ export function TransactionsPage() {
                   {formatDate(transaction.date)} - {transaction.type} - {toId(transaction.accountId)}
                 </small>
               </span>
-              <b>{formatCurrency(transaction.amount)}</b>
+              <div className="row-actions">
+                <b>{formatCurrency(transaction.amount)}</b>
+                <button
+                  aria-label={`Edit ${transaction.description || transaction.type}`}
+                  className="icon-button"
+                  type="button"
+                  onClick={() => openEdit(transaction)}
+                >
+                  <Edit3 aria-hidden="true" size={16} />
+                </button>
+              </div>
             </article>
           ))}
         </div>
       </Surface>
+
+      <Dialog open={Boolean(editingTransaction)} onOpenChange={(open) => !open && setEditingTransaction(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit transaction</DialogTitle>
+            <DialogDescription>Update date, category, description, and notes. Amount/type edits require recreate.</DialogDescription>
+          </DialogHeader>
+          <form className="form-grid" onSubmit={handleEdit}>
+            <label>
+              Date
+              <input
+                required
+                type="date"
+                value={String(editForm.date)}
+                onChange={(event) => setEditForm((current) => ({ ...current, date: event.target.value }))}
+              />
+            </label>
+            <label>
+              Category
+              <select
+                value={String(editForm.categoryId ?? "")}
+                onChange={(event) => setEditForm((current) => ({ ...current, categoryId: event.target.value }))}
+              >
+                <option value="">Keep or no category</option>
+                {(categories.data ?? []).map((category: Category) => (
+                  <option key={category._id} value={category._id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-grid__wide">
+              Description
+              <input
+                maxLength={500}
+                value={String(editForm.description ?? "")}
+                onChange={(event) => setEditForm((current) => ({ ...current, description: event.target.value }))}
+              />
+            </label>
+            <label className="form-grid__wide">
+              Notes
+              <textarea
+                rows={3}
+                value={String(editForm.notes ?? "")}
+                onChange={(event) => setEditForm((current) => ({ ...current, notes: event.target.value }))}
+              />
+            </label>
+            <DialogFooter className="form-grid__wide">
+              <DialogClose asChild>
+                <button className="button button--secondary" type="button">
+                  Cancel
+                </button>
+              </DialogClose>
+              <button className="button button--primary" disabled={updateTransaction.isPending} type="submit">
+                {updateTransaction.isPending ? "Saving..." : "Save changes"}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

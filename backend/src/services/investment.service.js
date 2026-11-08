@@ -3,6 +3,7 @@ import { InvestmentModel } from '../models/investment.model.js';
 import { InvestmentTransactionModel } from '../models/investmentTransaction.model.js';
 import { AuditService } from './audit.service.js';
 import { AppError } from '../utils/response.utils.js';
+import { invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { p, r } from '../utils/decimal.utils.js';
 import {
   requireFields,
@@ -64,6 +65,7 @@ export const InvestmentService = {
     };
     const investment = await InvestmentModel.create(doc);
     await AuditService.log('investment', investment._id, 'create', null, doc, userId);
+    invalidateUserScopedCache(userId);
     return serializeInvestment(investment);
   },
 
@@ -82,6 +84,7 @@ export const InvestmentService = {
     if (data.notes !== undefined) update.notes = sanitizeString(data.notes, 1000) || null;
     const updated = await InvestmentModel.updateById(id, update, { userId });
     await AuditService.log('investment', id, 'update', existing, update, userId);
+    invalidateUserScopedCache(userId);
     return serializeInvestment(updated);
   },
 
@@ -91,6 +94,7 @@ export const InvestmentService = {
     if (!existing) throw new AppError('Investment not found', 404);
     const updated = await InvestmentModel.archiveById(id, { userId });
     await AuditService.log('investment', id, 'archive', existing, { status: 'archived' }, userId);
+    invalidateUserScopedCache(userId);
     return serializeInvestment(updated);
   },
 
@@ -153,6 +157,7 @@ export const InvestmentService = {
     if (Object.keys(update).length) await InvestmentModel.updateById(investmentId, update, { userId });
 
     await AuditService.log('investmentTransaction', txn._id, 'create', null, txn, userId);
+    invalidateUserScopedCache(userId);
     return serializeTransaction(txn);
   },
 };

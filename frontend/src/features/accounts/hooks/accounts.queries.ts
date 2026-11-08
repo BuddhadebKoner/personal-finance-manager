@@ -4,10 +4,11 @@ import { accountsApi } from "@/features/accounts/api/accounts.api";
 import { queryKeys } from "@/lib/query-keys";
 import type { QueryParams } from "@/types/api.types";
 
-export function useAccounts(params?: QueryParams) {
+export function useAccounts(params?: QueryParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.accounts.list(params),
     queryFn: ({ signal }) => accountsApi.list({ params, signal }),
+    enabled: options?.enabled ?? true,
   });
 }
 
