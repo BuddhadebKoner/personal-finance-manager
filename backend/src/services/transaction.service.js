@@ -38,6 +38,25 @@ function balanceDelta(type, amount) {
   }
 }
 
+function addAccountDelta(deltas, accountId, delta) {
+  if (!accountId || !delta) return;
+  const key = accountId.toString();
+  deltas.set(key, (deltas.get(key) || 0) + delta);
+}
+
+function serializeAccountDeltas(deltas) {
+  return Array.from(deltas.entries()).map(([accountId, delta]) => ({
+    accountId,
+    delta: r(delta),
+  }));
+}
+
+function invalidateTransactionCaches(userId) {
+  cache.del(CACHE_KEYS.ACCOUNTS(userId));
+  cache.delPattern(`dashboard:${userId}`);
+  cache.delPattern(`budget:${userId}`);
+}
+
 export const TransactionService = {
   async getAll(userId, query = {}) {
     const pagination = parsePagination(query);
@@ -142,9 +161,7 @@ export const TransactionService = {
       await AccountModel.atomicBalanceUpdate(data.toAccountId, userId, destDelta);
     }
 
-    cache.del(CACHE_KEYS.ACCOUNTS(userId));
-    cache.delPattern(`dashboard:${userId}`);
-    cache.delPattern(`budget:${userId}`);
+    invalidateTransactionCaches(userId);
 
     await AuditService.log('transaction', txn._id, 'create', null, doc, userId);
     return serialize(txn);
@@ -188,21 +205,63 @@ export const TransactionService = {
     if (!existing) throw new AppError('Transaction not found', 404);
 
     // Reverse the balance effect
-    const [sourceDelta] = balanceDelta(existing.type, existing.amount);
+    const [sourceDelta, destDelta] = balanceDelta(existing.type, existing.amount);
     if (sourceDelta !== null) {
       await AccountModel.atomicBalanceUpdate(existing.accountId.toString(), userId, -sourceDelta);
     }
-    if (existing.toAccountId) {
-      await AccountModel.atomicBalanceUpdate(existing.toAccountId.toString(), userId, -existing.amount);
+    if (destDelta !== null && existing.toAccountId) {
+      await AccountModel.atomicBalanceUpdate(existing.toAccountId.toString(), userId, -destDelta);
     }
 
     await TransactionModel.updateById(id, { status: 'deleted' }, { userId });
     await AuditService.log('transaction', id, 'delete', existing, { status: 'deleted' }, userId);
 
-    cache.del(CACHE_KEYS.ACCOUNTS(userId));
-    cache.delPattern(`dashboard:${userId}`);
-    cache.delPattern(`budget:${userId}`);
+    invalidateTransactionCaches(userId);
     return true;
+  },
+
+  async resetBudgetMonth(userId, monthKey) {
+    const transactions = await TransactionModel.findByBudgetMonth(userId, monthKey);
+    if (transactions.length === 0) {
+      return {
+        transactionCount: 0,
+        transactionIds: [],
+        accountAdjustments: [],
+      };
+    }
+
+    const accountDeltas = new Map();
+    for (const transaction of transactions) {
+      const [sourceDelta, destDelta] = balanceDelta(transaction.type, transaction.amount);
+      if (sourceDelta !== null) {
+        addAccountDelta(accountDeltas, transaction.accountId, -sourceDelta);
+      }
+      if (destDelta !== null && transaction.toAccountId) {
+        addAccountDelta(accountDeltas, transaction.toAccountId, -destDelta);
+      }
+    }
+
+    for (const [accountId, delta] of accountDeltas.entries()) {
+      await AccountModel.atomicBalanceUpdate(accountId, userId, delta);
+    }
+
+    const transactionIds = transactions.map((transaction) => transaction._id);
+    const result = await TransactionModel.col().updateMany(
+      { _id: { $in: transactionIds }, userId, status: { $ne: 'deleted' } },
+      { $set: { status: 'deleted', updatedAt: new Date() } }
+    );
+
+    const summary = {
+      monthKey,
+      transactionCount: result.modifiedCount ?? transactions.length,
+      transactionIds: transactionIds.map((id) => id.toString()),
+      accountAdjustments: serializeAccountDeltas(accountDeltas),
+    };
+
+    await AuditService.log('transactionMonth', monthKey, 'reset-month', null, summary, userId);
+    invalidateTransactionCaches(userId);
+
+    return summary;
   },
 
   async getSummary(userId, query = {}) {

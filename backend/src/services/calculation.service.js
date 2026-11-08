@@ -86,7 +86,8 @@ export function calcUnallocated(totalIncome, totalAllocations) {
 
 export function calcRollover(allocation, actualSpent, mode) {
   if (mode === 'none') return 0;
-  const unused = allocation.plannedAmount - actualSpent;
+  const available = (allocation.plannedAmount || 0) + (allocation.rolledOverAmount || 0);
+  const unused = available - actualSpent;
   if (mode === 'positive') return Math.max(0, unused);
   if (mode === 'full') return unused; // may be negative (overspent carry)
   return 0;

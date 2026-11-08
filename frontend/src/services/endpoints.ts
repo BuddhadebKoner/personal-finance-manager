@@ -37,6 +37,8 @@ export const apiEndpoints = {
   },
   budgets: {
     list: "/budgets",
+    resetMonth: "/budgets/reset-month",
+    carryForward: "/budgets/carry-forward",
     detail: (id: string) => byId("/budgets", id),
     performance: (id: string) => `${byId("/budgets", id)}/performance`,
     allocations: (id: string) => `${byId("/budgets", id)}/allocations`,

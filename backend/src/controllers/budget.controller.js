@@ -5,6 +5,12 @@ import { created, noContent, sendSuccess } from '../utils/response.utils.js';
 export const BudgetController = {
   list: asyncHandler(async (req, res) => sendSuccess(res, 'Budgets fetched successfully', await BudgetService.getAll(req.user.sub))),
   create: asyncHandler(async (req, res) => created(res, 'Budget created successfully', await BudgetService.create(req.user.sub, req.body))),
+  resetMonth: asyncHandler(async (req, res) =>
+    sendSuccess(res, 'Budget month reset completed successfully', await BudgetService.resetMonth(req.user.sub, req.body))
+  ),
+  carryForward: asyncHandler(async (req, res) =>
+    sendSuccess(res, 'Budget rollover applied successfully', await BudgetService.carryForward(req.user.sub, req.body))
+  ),
   get: asyncHandler(async (req, res) => sendSuccess(res, 'Budget fetched successfully', await BudgetService.getById(req.user.sub, req.params.id))),
   update: asyncHandler(async (req, res) =>
     sendSuccess(res, 'Budget updated successfully', await BudgetService.update(req.user.sub, req.params.id, req.body))

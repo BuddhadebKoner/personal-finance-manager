@@ -5,6 +5,8 @@ const router = Router();
 
 router.get('/', BudgetController.list);
 router.post('/', BudgetController.create);
+router.post('/reset-month', BudgetController.resetMonth);
+router.post('/carry-forward', BudgetController.carryForward);
 router.get('/:id/performance', BudgetController.performance);
 router.post('/:id/allocations', BudgetController.addAllocation);
 router.patch('/:id/allocations/:allocationId', BudgetController.updateAllocation);

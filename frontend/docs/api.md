@@ -88,6 +88,8 @@ Purpose: MongoDB readiness check.
 |---|---|---:|---|
 | GET | `/api/v1/budgets` | Yes | List budgets |
 | POST | `/api/v1/budgets` | Yes | Create monthly budget |
+| POST | `/api/v1/budgets/reset-month` | Yes | Reset one month by soft-deleting its transactions while preserving categories and budgets |
+| POST | `/api/v1/budgets/carry-forward` | Yes | Apply previous-month positive or negative rollover to the next budget |
 | GET | `/api/v1/budgets/:id/performance` | Yes | Budget performance and allocations |
 | POST | `/api/v1/budgets/:id/allocations` | Yes | Add budget allocation |
 | PATCH | `/api/v1/budgets/:id/allocations/:allocationId` | Yes | Update budget allocation |
@@ -97,6 +99,59 @@ Purpose: MongoDB readiness check.
 | GET | `/api/v1/budgets/:id` | Yes | Get budget by ID |
 | PATCH | `/api/v1/budgets/:id` | Yes | Update open budget |
 | DELETE | `/api/v1/budgets/:id` | Yes | Delete open budget |
+
+### POST `/api/v1/budgets/reset-month`
+
+Soft-deletes all active transactions in the selected budget month, reverses their account balance effects, clears that month's closed snapshot, and keeps categories and budget documents.
+
+Preview only:
+
+```json
+{
+  "month": 11,
+  "year": 2026,
+  "dryRun": true
+}
+```
+
+Apply reset:
+
+```json
+{
+  "month": 11,
+  "year": 2026,
+  "confirm": true,
+  "reopenBudget": false
+}
+```
+
+If `month` and `year` are omitted, the server uses the current UTC month. Use explicit values from the UI when possible.
+
+### POST `/api/v1/budgets/carry-forward`
+
+Copies each matching category's leftover amount from a source budget into the target budget allocation's `rolledOverAmount`.
+
+```json
+{
+  "fromMonth": 10,
+  "fromYear": 2026,
+  "toMonth": 11,
+  "toYear": 2026,
+  "mode": "configured",
+  "dryRun": false
+}
+```
+
+Modes:
+
+```text
+configured = use each source allocation's rolloverMode
+positive   = carry only unused positive amount
+full       = carry unused positive amount or overspent negative amount
+none       = set matching target rollover amounts to 0
+```
+
+If `toMonth` and `toYear` are omitted, the target defaults to the month after `fromMonth/fromYear`.
 
 ## Budget Templates
 

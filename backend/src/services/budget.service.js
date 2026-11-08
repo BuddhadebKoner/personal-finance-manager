@@ -4,22 +4,63 @@ import { CategoryModel } from '../models/category.model.js';
 import { TransactionModel } from '../models/transaction.model.js';
 import { MonthlySnapshotModel } from '../models/monthlySnapshot.model.js';
 import { AuditService } from './audit.service.js';
+import { TransactionService } from './transaction.service.js';
 import { AppError } from '../utils/response.utils.js';
 import { p, r, percentage } from '../utils/decimal.utils.js';
-import { formatMonthKey } from '../utils/date.utils.js';
-import { validateObjectId } from '../validators/common.validator.js';
+import { formatMonthKey, getCurrentMonth } from '../utils/date.utils.js';
 import {
   requireFields,
   sanitizeString,
+  validateAmount,
   validateEnum,
   validateMonthYear,
+  validateObjectId,
   validatePositiveAmount,
 } from '../validators/common.validator.js';
 import { ROLLOVER_MODES } from '../constants/index.js';
 import { calcBudgetAllocation, calcRollover, calcBudgetTotals } from './calculation.service.js';
 
-function moneyOrNull(value) {
-  return value === undefined || value === null || value === '' ? null : p(validatePositiveAmount(value));
+const CARRY_FORWARD_MODES = ['configured', ...ROLLOVER_MODES];
+
+function moneyOrNull(value, { allowNegative = false, label = 'amount' } = {}) {
+  return value === undefined || value === null || value === '' ? null : p(validateAmount(value, allowNegative, label));
+}
+
+function isTrue(value) {
+  return value === true || value === 'true';
+}
+
+function monthYearFrom(data, { prefix = '', defaultCurrent = false } = {}) {
+  const monthKey = prefix ? `${prefix}Month` : 'month';
+  const yearKey = prefix ? `${prefix}Year` : 'year';
+  const hasMonth = data[monthKey] !== undefined && data[monthKey] !== null && data[monthKey] !== '';
+  const hasYear = data[yearKey] !== undefined && data[yearKey] !== null && data[yearKey] !== '';
+  if (!hasMonth && !hasYear && defaultCurrent) return getCurrentMonth();
+  return validateMonthYear({ month: data[monthKey], year: data[yearKey] });
+}
+
+function nextMonthYear(month, year) {
+  return month === 12 ? { month: 1, year: year + 1 } : { month: month + 1, year };
+}
+
+function targetMonthYearFrom(data, from) {
+  const hasToMonth = data.toMonth !== undefined && data.toMonth !== null && data.toMonth !== '';
+  const hasToYear = data.toYear !== undefined && data.toYear !== null && data.toYear !== '';
+  if (!hasToMonth && !hasToYear) return nextMonthYear(from.month, from.year);
+  return validateMonthYear({ month: data.toMonth, year: data.toYear });
+}
+
+function serializeBudgetReference(budget) {
+  if (!budget) return null;
+  return {
+    _id: budget._id?.toString(),
+    name: budget.name,
+    month: budget.month,
+    year: budget.year,
+    monthKey: budget.monthKey,
+    status: budget.status,
+    allocationCount: (budget.allocations || []).length,
+  };
 }
 
 function serializeAllocation(allocation) {
@@ -58,10 +99,11 @@ async function normalizeAllocation(userId, data) {
   if (data.rolloverMode) validateEnum(data.rolloverMode, ROLLOVER_MODES, 'rolloverMode');
 
   return {
+    _id: new ObjectId(),
     categoryId: new ObjectId(data.categoryId),
     plannedAmount: p(validatePositiveAmount(data.plannedAmount)),
     rolloverMode: data.rolloverMode || 'none',
-    rolledOverAmount: moneyOrNull(data.rolledOverAmount) || 0,
+    rolledOverAmount: moneyOrNull(data.rolledOverAmount, { allowNegative: true, label: 'rolledOverAmount' }) ?? 0,
     dailyLimit: moneyOrNull(data.dailyLimit),
     weeklyLimit: moneyOrNull(data.weeklyLimit),
     monthlyLimit: moneyOrNull(data.monthlyLimit),
@@ -168,7 +210,8 @@ export const BudgetService = {
     const update = {};
     if (data.plannedAmount !== undefined) update.plannedAmount = p(validatePositiveAmount(data.plannedAmount));
     if (data.rolloverMode !== undefined) update.rolloverMode = validateEnum(data.rolloverMode, ROLLOVER_MODES, 'rolloverMode');
-    if (data.rolledOverAmount !== undefined) update.rolledOverAmount = p(validatePositiveAmount(data.rolledOverAmount));
+    if (data.rolledOverAmount !== undefined)
+      update.rolledOverAmount = moneyOrNull(data.rolledOverAmount, { allowNegative: true, label: 'rolledOverAmount' }) ?? 0;
     if (data.dailyLimit !== undefined) update.dailyLimit = moneyOrNull(data.dailyLimit);
     if (data.weeklyLimit !== undefined) update.weeklyLimit = moneyOrNull(data.weeklyLimit);
     if (data.monthlyLimit !== undefined) update.monthlyLimit = moneyOrNull(data.monthlyLimit);
@@ -237,6 +280,168 @@ export const BudgetService = {
       },
       allocations: rows,
     };
+  },
+
+  async resetMonth(userId, data = {}) {
+    const { month, year } = monthYearFrom(data, { defaultCurrent: true });
+    const monthKey = formatMonthKey(month, year);
+    const dryRun = isTrue(data.dryRun);
+
+    const [budget, snapshot, transactions] = await Promise.all([
+      BudgetModel.findForMonth(userId, month, year),
+      MonthlySnapshotModel.findForMonth(userId, month, year),
+      TransactionModel.findByBudgetMonth(userId, monthKey),
+    ]);
+
+    const baseResult = {
+      month,
+      year,
+      monthKey,
+      dryRun,
+      transactionsFound: transactions.length,
+      transactionsDeleted: 0,
+      accountAdjustments: [],
+      budget: serializeBudgetReference(budget),
+      budgetPreserved: Boolean(budget),
+      categoriesRemoved: 0,
+      budgetsRemoved: 0,
+      snapshotFound: Boolean(snapshot),
+      snapshotCleared: false,
+      budgetReopened: false,
+    };
+
+    if (dryRun) return baseResult;
+
+    if (!isTrue(data.confirm)) {
+      throw new AppError('confirm=true is required to reset month data', 409);
+    }
+
+    const reset = await TransactionService.resetBudgetMonth(userId, monthKey);
+    const snapshotResult = await MonthlySnapshotModel.deleteForMonth(userId, month, year);
+
+    let updatedBudget = budget;
+    let budgetReopened = false;
+    if (isTrue(data.reopenBudget) && budget?.status === 'closed') {
+      updatedBudget = await BudgetModel.updateById(
+        budget._id.toString(),
+        { status: 'active', closedAt: null },
+        { userId }
+      );
+      budgetReopened = Boolean(updatedBudget);
+    }
+
+    const result = {
+      ...baseResult,
+      dryRun: false,
+      transactionsDeleted: reset.transactionCount,
+      accountAdjustments: reset.accountAdjustments,
+      budget: serializeBudgetReference(updatedBudget),
+      snapshotCleared: (snapshotResult.deletedCount || 0) > 0,
+      budgetReopened,
+    };
+
+    await AuditService.log('budgetMonth', monthKey, 'reset-month', baseResult, result, userId);
+    return result;
+  },
+
+  async carryForward(userId, data = {}) {
+    const from = monthYearFrom(data, { prefix: 'from' });
+    const to = targetMonthYearFrom(data, from);
+    const mode = validateEnum(data.mode || 'configured', CARRY_FORWARD_MODES, 'mode');
+    const dryRun = isTrue(data.dryRun);
+
+    if (from.month === to.month && from.year === to.year) {
+      throw new AppError('Source and target month must be different', 400);
+    }
+
+    const [fromBudget, toBudget] = await Promise.all([
+      BudgetModel.findForMonth(userId, from.month, from.year),
+      BudgetModel.findForMonth(userId, to.month, to.year),
+    ]);
+
+    if (!fromBudget) throw new AppError('Source budget not found', 404);
+    if (!toBudget) throw new AppError('Target budget not found', 404);
+    if (toBudget.status === 'closed') throw new AppError('Target budget is closed and cannot receive rollover', 409);
+
+    const categories = await CategoryModel.findAllForUser(userId, null, true);
+    const categoryMap = new Map(categories.map((category) => [category._id.toString(), category]));
+    const targetByCategory = new Map(
+      (toBudget.allocations || []).map((allocation) => [allocation.categoryId.toString(), allocation])
+    );
+
+    const applied = [];
+    const skipped = [];
+    let totalCarryForward = 0;
+
+    for (const allocation of fromBudget.allocations || []) {
+      const categoryId = allocation.categoryId.toString();
+      const category = categoryMap.get(categoryId);
+      const targetAllocation = targetByCategory.get(categoryId);
+      const actualSpent = await TransactionModel.sumByCategoryForMonth(userId, fromBudget.monthKey, categoryId);
+      const effectiveMode = mode === 'configured' ? allocation.rolloverMode || 'none' : mode;
+      const carryForwardAmount = calcRollover(allocation, actualSpent, effectiveMode);
+      const item = {
+        categoryId,
+        categoryName: category?.name || null,
+        categoryType: category?.type || null,
+        fromAllocationId: allocation._id?.toString?.() || null,
+        toAllocationId: targetAllocation?._id?.toString?.() || null,
+        mode: effectiveMode,
+        actualSpent: r(actualSpent),
+        carryForwardAmount: r(carryForwardAmount),
+      };
+
+      if (!targetAllocation) {
+        skipped.push({ ...item, reason: 'Target budget has no allocation for this category' });
+        continue;
+      }
+
+      totalCarryForward += carryForwardAmount;
+      applied.push(item);
+
+      if (!dryRun) {
+        await BudgetModel.updateAllocationByCategory(toBudget._id.toString(), userId, categoryId, {
+          rolledOverAmount: carryForwardAmount,
+        });
+      }
+    }
+
+    const updatedTargetBudget = dryRun
+      ? toBudget
+      : await BudgetModel.findByIdForUser(toBudget._id.toString(), userId);
+
+    const result = {
+      dryRun,
+      mode,
+      from: {
+        ...from,
+        monthKey: formatMonthKey(from.month, from.year),
+        budget: serializeBudgetReference(fromBudget),
+      },
+      to: {
+        ...to,
+        monthKey: formatMonthKey(to.month, to.year),
+        budget: serializeBudgetReference(updatedTargetBudget),
+      },
+      appliedCount: applied.length,
+      skippedCount: skipped.length,
+      totalCarryForward: r(totalCarryForward),
+      applied,
+      skipped,
+    };
+
+    if (!dryRun) {
+      await AuditService.log(
+        'budgetRollover',
+        `${formatMonthKey(from.month, from.year)}:${formatMonthKey(to.month, to.year)}`,
+        'apply',
+        null,
+        result,
+        userId
+      );
+    }
+
+    return result;
   },
 
   async close(userId, id) {

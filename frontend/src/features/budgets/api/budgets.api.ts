@@ -5,7 +5,10 @@ import type {
   Budget,
   BudgetAllocation,
   BudgetAllocationPayload,
+  BudgetMaintenanceResult,
   BudgetPayload,
+  CarryForwardBudgetPayload,
+  ResetBudgetMonthPayload,
 } from "@/types/finance.types";
 
 interface ListRequest {
@@ -80,6 +83,22 @@ export const budgetsApi = {
   create(data: BudgetPayload): Promise<Budget> {
     return apiRequest({
       path: apiEndpoints.budgets.list,
+      method: "POST",
+      body: data,
+    });
+  },
+
+  resetMonth(data: ResetBudgetMonthPayload): Promise<BudgetMaintenanceResult> {
+    return apiRequest({
+      path: apiEndpoints.budgets.resetMonth,
+      method: "POST",
+      body: data,
+    });
+  },
+
+  carryForward(data: CarryForwardBudgetPayload): Promise<BudgetMaintenanceResult> {
+    return apiRequest({
+      path: apiEndpoints.budgets.carryForward,
       method: "POST",
       body: data,
     });

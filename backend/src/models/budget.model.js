@@ -40,6 +40,19 @@ export const BudgetModel = {
     );
   },
 
+  async updateAllocationByCategory(budgetId, userId, categoryId, data) {
+    const setFields = {};
+    for (const [k, v] of Object.entries(data)) {
+      setFields[`allocations.$.${k}`] = v;
+    }
+    setFields['updatedAt'] = new Date();
+    return base.col().findOneAndUpdate(
+      { _id: new ObjectId(budgetId), userId, 'allocations.categoryId': new ObjectId(categoryId) },
+      { $set: setFields },
+      { returnDocument: 'after' }
+    );
+  },
+
   async removeAllocation(budgetId, userId, allocationId) {
     return base.col().updateOne(
       { _id: new ObjectId(budgetId), userId },

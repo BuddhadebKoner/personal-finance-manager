@@ -20,6 +20,10 @@ export const MonthlySnapshotModel = {
     );
   },
 
+  async deleteForMonth(userId, month, year) {
+    return base.col().deleteOne({ userId, month, year });
+  },
+
   async findHistory(userId, limit = 24) {
     return base.findAll({ userId }, { sort: { year: -1, month: -1 }, limit });
   },

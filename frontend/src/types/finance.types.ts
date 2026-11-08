@@ -54,6 +54,7 @@ export type InvestmentType =
   | string;
 
 export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly" | string;
+export type BudgetCarryForwardMode = "configured" | "none" | "positive" | "full";
 
 export interface BaseEntity extends UnknownRecord {
   _id: EntityId;
@@ -191,6 +192,22 @@ export type TransactionPayload = Partial<
 export type BudgetPayload = Partial<Omit<Budget, "_id" | "createdAt" | "updatedAt">> &
   UnknownRecord;
 export type BudgetAllocationPayload = Partial<BudgetAllocation> & UnknownRecord;
+export interface ResetBudgetMonthPayload extends UnknownRecord {
+  month?: number;
+  year?: number;
+  confirm?: boolean;
+  dryRun?: boolean;
+  reopenBudget?: boolean;
+}
+export interface CarryForwardBudgetPayload extends UnknownRecord {
+  fromMonth: number;
+  fromYear: number;
+  toMonth?: number;
+  toYear?: number;
+  mode?: BudgetCarryForwardMode;
+  dryRun?: boolean;
+}
+export type BudgetMaintenanceResult = UnknownRecord;
 export type BudgetTemplatePayload = Partial<
   Omit<BudgetTemplate, "_id" | "createdAt" | "updatedAt">
 > &

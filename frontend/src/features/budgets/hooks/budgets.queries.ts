@@ -56,6 +56,46 @@ export function useCreateBudget() {
   });
 }
 
+export function useResetBudgetMonth() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.resetMonth,
+    meta: { successMessage: "Budget month reset successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
+    },
+  });
+}
+
+export function usePreviewBudgetMonthReset() {
+  return useMutation({
+    mutationFn: budgetsApi.resetMonth,
+    meta: { successMessage: "Budget reset preview loaded." },
+  });
+}
+
+export function useCarryForwardBudget() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.carryForward,
+    meta: { successMessage: "Budget rollover applied successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function usePreviewCarryForwardBudget() {
+  return useMutation({
+    mutationFn: budgetsApi.carryForward,
+    meta: { successMessage: "Budget rollover preview loaded." },
+  });
+}
+
 export function useUpdateBudget() {
   const queryClient = useQueryClient();
 

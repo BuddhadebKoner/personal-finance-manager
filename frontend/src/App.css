@@ -592,6 +592,16 @@ a {
   background: var(--surface-muted);
 }
 
+.button--danger {
+  border-color: color-mix(in oklch, var(--danger), var(--border) 20%);
+  background: var(--danger);
+  color: oklch(100% 0 0);
+}
+
+.button--danger:hover {
+  background: color-mix(in oklch, var(--danger), oklch(0% 0 0) 12%);
+}
+
 .icon-button {
   width: 40px;
   padding: 0;
@@ -625,6 +635,38 @@ label {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 700;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.checkbox-row input {
+  width: 18px;
+  min-height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--action);
+}
+
+.checkbox-row span {
+  display: grid;
+  gap: 2px;
+}
+
+.checkbox-row small {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.checkbox-row--inline {
+  min-height: 40px;
+  align-items: center;
 }
 
 input,
@@ -727,6 +769,63 @@ input::placeholder {
 .segmented-control button.is-selected {
   border-color: var(--border);
   background: var(--surface-muted);
+}
+
+.danger-zone {
+  border-color: color-mix(in oklch, var(--danger), var(--border) 50%);
+}
+
+.maintenance-grid {
+  display: grid;
+  gap: 18px;
+}
+
+.maintenance-section {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.maintenance-section--danger {
+  border-top-color: color-mix(in oklch, var(--danger), var(--border) 40%);
+}
+
+.maintenance-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.maintenance-header > svg {
+  flex: 0 0 auto;
+  color: var(--danger);
+  margin-top: 1px;
+}
+
+.maintenance-header strong {
+  display: block;
+  margin-bottom: 3px;
+}
+
+.maintenance-header p,
+.maintenance-result small {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.maintenance-result {
+  display: grid;
+  gap: 4px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.maintenance-result span {
+  font-size: 14px;
+  font-weight: 650;
 }
 
 .toast-viewport {
