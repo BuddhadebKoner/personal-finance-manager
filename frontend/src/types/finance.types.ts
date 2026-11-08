@@ -71,6 +71,7 @@ export interface Account extends BaseEntity {
   currentBalance?: number;
   currency?: string;
   description?: string;
+  isFavorite?: boolean;
 }
 
 export interface Category extends BaseEntity {

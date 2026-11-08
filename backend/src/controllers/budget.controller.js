@@ -48,6 +48,9 @@ export const BudgetController = {
   addAllocation: asyncHandler(async (req, res) =>
     created(res, 'Budget allocation created successfully', await BudgetService.addAllocation(req.user.sub, req.params.id, req.body))
   ),
+  addAllocations: asyncHandler(async (req, res) =>
+    created(res, 'Budget allocations created successfully', await BudgetService.addAllocations(req.user.sub, req.params.id, req.body))
+  ),
   updateAllocation: asyncHandler(async (req, res) =>
     sendSuccess(
       res,

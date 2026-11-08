@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Edit3, Plus } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Edit3, FileDown, Plus } from "lucide-react";
 
 import { PageHeader, SectionTitle, Surface } from "@/components/shared/page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
@@ -14,7 +15,15 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { goalsApi } from "@/features/goals/api/goals.api";
 import { dateInputValue, formatCurrency, formatDate, getNumber, getString } from "@/lib/formatters";
+import { queryKeys } from "@/lib/query-keys";
+import { toast } from "@/lib/toast";
+import {
+  defaultBudgetSetup,
+  getTemplateErrorMessage,
+  templateNameKey,
+} from "@/features/setup/default-budget-template";
 import type { FinancialGoal, FinancialGoalPayload } from "@/types/finance.types";
 import { useCreateGoal, useGoals, useUpdateGoal } from "@/features/api-hooks";
 
@@ -28,11 +37,13 @@ const emptyGoalForm: FinancialGoalPayload = {
 const goalStatuses = ["active", "completed", "paused", "cancelled"];
 
 export function GoalsPage() {
+  const queryClient = useQueryClient();
   const goals = useGoals();
   const createGoal = useCreateGoal();
   const updateGoal = useUpdateGoal();
   const [createOpen, setCreateOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<FinancialGoal | null>(null);
+  const [isImportingTemplate, setIsImportingTemplate] = useState(false);
   const [form, setForm] = useState<FinancialGoalPayload>(emptyGoalForm);
   const [editForm, setEditForm] = useState<FinancialGoalPayload>(emptyGoalForm);
 
@@ -75,6 +86,40 @@ export function GoalsPage() {
         onSuccess: () => setEditingGoal(null),
       }
     );
+  }
+
+  async function handleImportDefaultGoal() {
+    const existingGoal = (goals.data ?? []).find(
+      (goal) => templateNameKey(goal.name) === templateNameKey(defaultBudgetSetup.goal.name)
+    );
+
+    setIsImportingTemplate(true);
+    try {
+      if (existingGoal) {
+        toast.info("Default goal already imported.", {
+          description: `${existingGoal.name} already exists.`,
+        });
+        return;
+      }
+
+      await goalsApi.create(defaultBudgetSetup.goal);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.goals.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.reports.all }),
+      ]);
+
+      toast.success("Default goal imported.", {
+        description: "Emergency Fund goal is ready.",
+      });
+    } catch (error) {
+      toast.error("Default goal import failed.", {
+        description: getTemplateErrorMessage(error),
+      });
+    } finally {
+      setIsImportingTemplate(false);
+    }
   }
 
   function renderGoalForm({
@@ -140,28 +185,39 @@ export function GoalsPage() {
         title="Savings Goals"
         description="Track target amounts, current savings, and deadlines."
         action={
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogTrigger asChild>
-              <button className="button button--primary" type="button">
-                <Plus aria-hidden="true" size={16} />
-                Create goal
-              </button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create goal</DialogTitle>
-                <DialogDescription>Set a target amount, saved amount, and deadline.</DialogDescription>
-              </DialogHeader>
-              <form className="form-grid" onSubmit={handleSubmit}>
-                {renderGoalForm({
-                  value: form,
-                  onChange: setForm,
-                  isPending: createGoal.isPending,
-                  submitLabel: "Create goal",
-                })}
-              </form>
-            </DialogContent>
-          </Dialog>
+          <div className="action-row">
+            <button
+              className="button button--secondary"
+              disabled={isImportingTemplate || goals.isLoading}
+              type="button"
+              onClick={() => void handleImportDefaultGoal()}
+            >
+              <FileDown aria-hidden="true" size={16} />
+              {isImportingTemplate ? "Importing..." : "Import default template"}
+            </button>
+            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+              <DialogTrigger asChild>
+                <button className="button button--primary" type="button">
+                  <Plus aria-hidden="true" size={16} />
+                  Create goal
+                </button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Create goal</DialogTitle>
+                  <DialogDescription>Set a target amount, saved amount, and deadline.</DialogDescription>
+                </DialogHeader>
+                <form className="form-grid" onSubmit={handleSubmit}>
+                  {renderGoalForm({
+                    value: form,
+                    onChange: setForm,
+                    isPending: createGoal.isPending,
+                    submitLabel: "Create goal",
+                  })}
+                </form>
+              </DialogContent>
+            </Dialog>
+          </div>
         }
       />
 

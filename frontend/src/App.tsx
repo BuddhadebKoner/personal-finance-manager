@@ -15,6 +15,7 @@ import { MorePage } from "@/features/more/pages/MorePage";
 import { RecurringPage } from "@/features/recurring/pages/RecurringPage";
 import { ReportsPage } from "@/features/reports/pages/ReportsPage";
 import { SettingsPage } from "@/features/settings/pages/SettingsPage";
+import { ActivityPage } from "@/features/transactions/pages/ActivityPage";
 import { TransactionsPage } from "@/features/transactions/pages/TransactionsPage";
 import { AppLayout } from "@/layouts/AppLayout";
 import { authTokenStore } from "@/lib/auth-token";
@@ -26,7 +27,8 @@ function AppRoutes({ onLogout }: { onLogout: () => void }) {
       <Routes>
         <Route element={<AppLayout onLogout={onLogout} />} path="/">
           <Route index element={<HomePage />} />
-          <Route element={<TransactionsPage />} path="activity" />
+          <Route element={<ActivityPage />} path="activity" />
+          <Route element={<TransactionsPage />} path="transactions" />
           <Route element={<CalendarPage />} path="calendar" />
           <Route element={<BudgetsPage />} path="budgets" />
           <Route element={<AccountsPage />} path="accounts" />

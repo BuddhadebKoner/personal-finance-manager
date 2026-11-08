@@ -225,4 +225,4 @@ export function TransactionCreateDialog({ trigger }: { trigger: ReactNode }) {
   );
 }
 
-export { transactionTypes };
+export { balanceLimitedTypes, transactionTypes };

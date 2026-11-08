@@ -13,6 +13,7 @@ router.get('/:id/carry-forward/preview', BudgetController.carryForwardPreview);
 router.post('/:id/carry-forward/apply', BudgetController.applyCarryForwardFromSource);
 router.get('/:id/performance', BudgetController.performance);
 router.post('/:id/allocations', BudgetController.addAllocation);
+router.post('/:id/allocations/bulk', BudgetController.addAllocations);
 router.patch('/:id/allocations/:allocationId', BudgetController.updateAllocation);
 router.delete('/:id/allocations/:allocationId', BudgetController.removeAllocation);
 router.post('/:id/activate', BudgetController.activate);

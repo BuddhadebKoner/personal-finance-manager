@@ -220,6 +220,83 @@ async function normalizeAllocation(userId, data) {
   };
 }
 
+function allocationPayloadsFrom(data = {}) {
+  const allocations = Array.isArray(data) ? data : data.allocations;
+  if (!Array.isArray(allocations)) throw new AppError('allocations must be an array', 400);
+  if (allocations.length === 0) throw new AppError('allocations must contain at least one item', 400);
+  if (allocations.length > 100) throw new AppError('A maximum of 100 allocations can be added at once', 400);
+  return allocations;
+}
+
+function allocationCategoryIdSet(allocations = []) {
+  return new Set(allocations.map((allocation) => allocation.categoryId?.toString()).filter(Boolean));
+}
+
+function ensureAllocatableCategory(category, label = 'categoryId') {
+  if (!category || category.status === 'archived') throw new AppError(`Active category not found for ${label}`, 404);
+  if (!['expense', 'savings', 'investment', 'debt'].includes(category.type)) {
+    throw new AppError('Budget allocations can only use expense, savings, investment or debt categories', 400);
+  }
+}
+
+function normalizeAllocationDocument(data, categoryId, amountLabel = 'amount') {
+  if (data.rolloverMode) validateEnum(data.rolloverMode, ROLLOVER_MODES, 'rolloverMode');
+
+  return {
+    categoryId: new ObjectId(categoryId),
+    plannedAmount: p(validatePositiveAmount(data.plannedAmount, amountLabel)),
+    rolloverMode: data.rolloverMode || 'none',
+    rolledOverAmount: moneyOrNull(data.rolledOverAmount, { allowNegative: true, label: 'rolledOverAmount' }) ?? 0,
+    dailyLimit: moneyOrNull(data.dailyLimit),
+    weeklyLimit: moneyOrNull(data.weeklyLimit),
+    monthlyLimit: moneyOrNull(data.monthlyLimit),
+    transactionLimit: moneyOrNull(data.transactionLimit),
+    notes: sanitizeString(data.notes || '', 500) || null,
+  };
+}
+
+async function normalizeBulkAllocations(userId, budget, items, { skipDuplicates = false } = {}) {
+  const existingCategoryIds = allocationCategoryIdSet(budget.allocations || []);
+  const requestCategoryIds = new Set();
+  const staged = [];
+  const skipped = [];
+
+  for (const [index, data] of items.entries()) {
+    if (!data || typeof data !== 'object') throw new AppError(`allocations[${index}] must be an object`, 400);
+    requireFields(data, ['categoryId', 'plannedAmount']);
+    validateObjectId(data.categoryId, `allocations[${index}].categoryId`);
+    const categoryId = data.categoryId.toString();
+
+    if (existingCategoryIds.has(categoryId)) {
+      if (skipDuplicates) {
+        skipped.push({ index, categoryId, reason: 'Category already allocated in this budget' });
+        continue;
+      }
+      throw new AppError(`Category already allocated in this budget at allocations[${index}].categoryId`, 409);
+    }
+
+    if (requestCategoryIds.has(categoryId)) {
+      if (skipDuplicates) {
+        skipped.push({ index, categoryId, reason: 'Duplicate category in this request' });
+        continue;
+      }
+      throw new AppError(`Duplicate category in request at allocations[${index}].categoryId`, 409);
+    }
+
+    requestCategoryIds.add(categoryId);
+    staged.push({ index, data, categoryId });
+  }
+
+  const categories = await CategoryModel.findByIdsForUser(userId, Array.from(requestCategoryIds), false);
+  const categoryMap = new Map(categories.map((category) => [category._id.toString(), category]));
+  const allocations = staged.map(({ index, data, categoryId }) => {
+    ensureAllocatableCategory(categoryMap.get(categoryId), `allocations[${index}].categoryId`);
+    return normalizeAllocationDocument(data, categoryId, `allocations[${index}].plannedAmount`);
+  });
+
+  return { allocations, skipped };
+}
+
 async function getOpenBudget(userId, id) {
   validateObjectId(id, 'budget ID');
   const budget = await BudgetModel.findByIdForUser(id, userId);
@@ -481,10 +558,56 @@ export const BudgetService = {
     const duplicate = (budget.allocations || []).some((a) => a.categoryId?.toString() === data.categoryId);
     if (duplicate) throw new AppError('Category already allocated in this budget', 409);
 
-    const created = await BudgetModel.addAllocation(id, userId, allocation);
+    const overAllocated = calcBudgetTotals([...(budget.allocations || []), allocation]) > (budget.incomeAllocation || 0);
+    const created = await BudgetModel.addAllocation(id, userId, allocation, { overAllocated });
     await AuditService.log('budgetAllocation', created._id, 'create', null, allocation, userId);
     invalidateUserScopedCache(userId);
     return serializeAllocation(created);
+  },
+
+  async addAllocations(userId, id, data = {}) {
+    const budget = await getOpenBudget(userId, id);
+    const items = allocationPayloadsFrom(data);
+    const skipDuplicates = isTrue(data.skipDuplicates);
+    const { allocations, skipped } = await normalizeBulkAllocations(userId, budget, items, { skipDuplicates });
+
+    if (allocations.length === 0) {
+      return {
+        budget: serializeBudget(budget),
+        allocations: [],
+        createdCount: 0,
+        skippedCount: skipped.length,
+        skipped,
+      };
+    }
+
+    const overAllocated = calcBudgetTotals([...(budget.allocations || []), ...allocations]) > (budget.incomeAllocation || 0);
+    const result = await BudgetModel.addAllocations(id, userId, allocations, { overAllocated });
+    const updatedBudget = result.budget || (await BudgetModel.findByIdForUser(id, userId));
+    const serializedAllocations = result.allocations.map(serializeAllocation);
+
+    await AuditService.log(
+      'budgetAllocation',
+      id,
+      'bulk-create',
+      null,
+      {
+        createdCount: serializedAllocations.length,
+        skippedCount: skipped.length,
+        allocations: serializedAllocations,
+        skipped,
+      },
+      userId
+    );
+    invalidateUserScopedCache(userId);
+
+    return {
+      budget: serializeBudget(updatedBudget),
+      allocations: serializedAllocations,
+      createdCount: serializedAllocations.length,
+      skippedCount: skipped.length,
+      skipped,
+    };
   },
 
   async updateAllocation(userId, budgetId, allocationId, data) {

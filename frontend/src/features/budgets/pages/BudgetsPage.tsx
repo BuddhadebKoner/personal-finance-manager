@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Edit3, Plus } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Edit3, FileDown, Plus } from "lucide-react";
 
 import { PageHeader, SectionTitle, Surface } from "@/components/shared/page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
@@ -14,7 +15,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { budgetsApi } from "@/features/budgets/api/budgets.api";
+import { categoriesApi } from "@/features/categories/api/categories.api";
 import { currentMonthYear, formatCurrency, formatPercent, getNumber } from "@/lib/formatters";
+import { queryKeys } from "@/lib/query-keys";
+import { toast } from "@/lib/toast";
+import {
+  defaultBudgetSetup,
+  findDefaultBudget,
+  getDefaultExpenseCategories,
+  getTemplateErrorMessage,
+  templateCategoryKey,
+  templateNameKey,
+} from "@/features/setup/default-budget-template";
 import type { Budget, BudgetAllocation, BudgetAllocationPayload, BudgetPayload, Category } from "@/types/finance.types";
 import {
   useAddBudgetAllocation,
@@ -31,6 +44,7 @@ type PerformanceAllocation = Record<string, unknown>;
 const rolloverModes = ["none", "positive", "full"];
 
 export function BudgetsPage() {
+  const queryClient = useQueryClient();
   const now = currentMonthYear();
   const emptyBudgetForm: BudgetPayload = {
     name: "",
@@ -54,6 +68,8 @@ export function BudgetsPage() {
   const [allocationOpen, setAllocationOpen] = useState(false);
   const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
   const [editingAllocation, setEditingAllocation] = useState<BudgetAllocation | null>(null);
+  const [isImportingBudgetTemplate, setIsImportingBudgetTemplate] = useState(false);
+  const [isImportingAllocations, setIsImportingAllocations] = useState(false);
   const performance = useBudgetPerformance(selectedBudgetId);
   const selectedBudget = (budgets.data ?? []).find((budget) => budget._id === selectedBudgetId);
   const [budgetForm, setBudgetForm] = useState<BudgetPayload>(emptyBudgetForm);
@@ -173,6 +189,134 @@ export function BudgetsPage() {
     );
   }
 
+  async function invalidateBudgetTemplateQueries() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.budgets.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.categories.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.calendar.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.reports.all }),
+    ]);
+  }
+
+  async function handleImportDefaultBudget() {
+    const existingBudget = findDefaultBudget(budgets.data ?? []);
+
+    setIsImportingBudgetTemplate(true);
+    try {
+      if (existingBudget) {
+        setSelectedBudgetId(existingBudget._id);
+        toast.info("Default budget already imported.", {
+          description: `${existingBudget.name ?? defaultBudgetSetup.budget.name} is selected.`,
+        });
+        return;
+      }
+
+      const createdBudget = await budgetsApi.create(defaultBudgetSetup.budget);
+      setSelectedBudgetId(createdBudget._id);
+      await invalidateBudgetTemplateQueries();
+      toast.success("Default budget imported.", {
+        description: "November 2026 Stability Budget is ready for allocations.",
+      });
+    } catch (error) {
+      toast.error("Default budget import failed.", {
+        description: getTemplateErrorMessage(error),
+      });
+    } finally {
+      setIsImportingBudgetTemplate(false);
+    }
+  }
+
+  async function ensureDefaultBudgetForAllocations() {
+    if (selectedBudgetId) {
+      return budgetsApi.detail({ id: selectedBudgetId });
+    }
+
+    const existingDefaultBudget = findDefaultBudget(budgets.data ?? []);
+    if (existingDefaultBudget) {
+      setSelectedBudgetId(existingDefaultBudget._id);
+      return budgetsApi.detail({ id: existingDefaultBudget._id });
+    }
+
+    const createdBudget = await budgetsApi.create(defaultBudgetSetup.budget);
+    setSelectedBudgetId(createdBudget._id);
+    return createdBudget;
+  }
+
+  async function ensureDefaultExpenseCategories() {
+    const existingCategories = categories.data ?? [];
+    const categoryByKey = new Map(
+      existingCategories.map((category) => [templateCategoryKey(category.name, category.type), category])
+    );
+    const missingCategories = getDefaultExpenseCategories().filter(
+      (category) => !categoryByKey.has(templateCategoryKey(category.name, category.type))
+    );
+
+    const createdCategories = await Promise.all(missingCategories.map((category) => categoriesApi.create(category)));
+
+    return {
+      categories: [...existingCategories, ...createdCategories],
+      createdCount: createdCategories.length,
+    };
+  }
+
+  async function handleImportDefaultAllocations() {
+    setIsImportingAllocations(true);
+    try {
+      const [targetBudget, categoryResult] = await Promise.all([
+        ensureDefaultBudgetForAllocations(),
+        ensureDefaultExpenseCategories(),
+      ]);
+      const categoryByName = new Map(
+        categoryResult.categories.map((category) => [templateNameKey(category.name), category])
+      );
+      const allocationPayloads = defaultBudgetSetup.allocations
+        .map((allocation) => {
+          const category = categoryByName.get(templateNameKey(allocation.categoryName));
+          if (!category) return null;
+
+          return {
+            categoryId: category._id,
+            plannedAmount: allocation.plannedAmount,
+            rolloverMode: allocation.rolloverMode,
+          };
+        })
+        .filter(Boolean) as BudgetAllocationPayload[];
+
+      const importResult = await budgetsApi.addAllocations({
+        budgetId: targetBudget._id,
+        allocations: allocationPayloads,
+        skipDuplicates: true,
+      });
+      await invalidateBudgetTemplateQueries();
+
+      const createdCount = getNumber(importResult, "createdCount");
+      const skippedCount = getNumber(
+        importResult,
+        "skippedCount",
+        Math.max(defaultBudgetSetup.allocations.length - createdCount, 0)
+      );
+      const categoryText =
+        categoryResult.createdCount > 0 ? ` ${categoryResult.createdCount} categories were created first.` : "";
+
+      if (createdCount === 0) {
+        toast.info("Default allocations already imported.", {
+          description: `All template allocations already exist.${categoryText}`,
+        });
+      } else {
+        toast.success("Default allocations imported.", {
+          description: `${createdCount} allocations added, ${skippedCount} already existed.${categoryText}`,
+        });
+      }
+    } catch (error) {
+      toast.error("Default allocations import failed.", {
+        description: getTemplateErrorMessage(error),
+      });
+    } finally {
+      setIsImportingAllocations(false);
+    }
+  }
+
   function renderBudgetCreateForm() {
     return (
       <>
@@ -227,33 +371,44 @@ export function BudgetsPage() {
         title="Budgets"
         description="Plan monthly allocations and monitor backend-calculated performance."
         action={
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogTrigger asChild>
-              <button className="button button--primary" type="button">
-                <Plus aria-hidden="true" size={16} />
-                Create budget
-              </button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create budget</DialogTitle>
-                <DialogDescription>Create one monthly budget before adding allocations.</DialogDescription>
-              </DialogHeader>
-              <form className="form-grid" onSubmit={handleBudgetCreate}>
-                {renderBudgetCreateForm()}
-                <DialogFooter className="form-grid__wide">
-                  <DialogClose asChild>
-                    <button className="button button--secondary" type="button">
-                      Cancel
+          <div className="action-row">
+            <button
+              className="button button--secondary"
+              disabled={isImportingBudgetTemplate || budgets.isLoading}
+              type="button"
+              onClick={() => void handleImportDefaultBudget()}
+            >
+              <FileDown aria-hidden="true" size={16} />
+              {isImportingBudgetTemplate ? "Importing..." : "Import default template"}
+            </button>
+            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+              <DialogTrigger asChild>
+                <button className="button button--primary" type="button">
+                  <Plus aria-hidden="true" size={16} />
+                  Create budget
+                </button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Create budget</DialogTitle>
+                  <DialogDescription>Create one monthly budget before adding allocations.</DialogDescription>
+                </DialogHeader>
+                <form className="form-grid" onSubmit={handleBudgetCreate}>
+                  {renderBudgetCreateForm()}
+                  <DialogFooter className="form-grid__wide">
+                    <DialogClose asChild>
+                      <button className="button button--secondary" type="button">
+                        Cancel
+                      </button>
+                    </DialogClose>
+                    <button className="button button--primary" disabled={createBudget.isPending} type="submit">
+                      {createBudget.isPending ? "Saving..." : "Create budget"}
                     </button>
-                  </DialogClose>
-                  <button className="button button--primary" disabled={createBudget.isPending} type="submit">
-                    {createBudget.isPending ? "Saving..." : "Create budget"}
-                  </button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          </div>
         }
       />
 
@@ -302,6 +457,15 @@ export function BudgetsPage() {
       <Surface>
         <SectionTitle title="Selected budget performance" />
         <div className="action-row">
+          <button
+            className="button button--secondary"
+            disabled={isImportingAllocations || categories.isLoading || budgets.isLoading}
+            type="button"
+            onClick={() => void handleImportDefaultAllocations()}
+          >
+            <FileDown aria-hidden="true" size={16} />
+            {isImportingAllocations ? "Importing..." : "Import default allocations"}
+          </button>
           <Dialog open={allocationOpen} onOpenChange={setAllocationOpen}>
             <DialogTrigger asChild>
               <button className="button button--secondary" disabled={!selectedBudgetId} type="button">

@@ -180,6 +180,18 @@ export function useAddBudgetAllocation() {
   });
 }
 
+export function useAddBudgetAllocations() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.addAllocations,
+    meta: { successMessage: "Budget allocations added successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
 export function useUpdateBudgetAllocation() {
   const queryClient = useQueryClient();
 

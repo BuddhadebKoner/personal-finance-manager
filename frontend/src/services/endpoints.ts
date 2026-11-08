@@ -25,7 +25,6 @@ export const apiEndpoints = {
     netWorth: "/dashboard/net-worth",
     financialPeriod: "/dashboard/financial-period",
     financialHealth: "/dashboard/financial-health",
-    protectedSummary: "/dashboard/protected-summary",
   },
   calendar: {
     month: "/calendar/month",
@@ -58,6 +57,7 @@ export const apiEndpoints = {
     carryForwardPreview: (id: string) => `${byId("/budgets", id)}/carry-forward/preview`,
     carryForwardApply: (id: string) => `${byId("/budgets", id)}/carry-forward/apply`,
     allocations: (id: string) => `${byId("/budgets", id)}/allocations`,
+    allocationsBulk: (id: string) => `${byId("/budgets", id)}/allocations/bulk`,
     allocation: (id: string, allocationId: string) =>
       `${byId("/budgets", id)}/allocations/${encodeURIComponent(allocationId)}`,
     close: (id: string) => `${byId("/budgets", id)}/close`,

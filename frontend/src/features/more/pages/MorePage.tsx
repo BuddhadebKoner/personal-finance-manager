@@ -3,6 +3,7 @@ import {
   CalendarDays,
   FolderTree,
   Landmark,
+  ReceiptText,
   Repeat2,
   Settings,
   Target,
@@ -18,6 +19,12 @@ const links = [
     label: "Calendar",
     description: "Inspect month-wise activity and each day transactions.",
     icon: CalendarDays,
+  },
+  {
+    to: "/transactions",
+    label: "Transactions",
+    description: "Search and filter full transaction history.",
+    icon: ReceiptText,
   },
   {
     to: "/categories",

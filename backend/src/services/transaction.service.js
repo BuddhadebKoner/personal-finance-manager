@@ -4,6 +4,7 @@ import { AccountModel } from '../models/account.model.js';
 import { BudgetModel } from '../models/budget.model.js';
 import { CategoryModel } from '../models/category.model.js';
 import { AuditService } from './audit.service.js';
+import { getClient } from '../config/db.config.js';
 import { invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { p, r } from '../utils/decimal.utils.js';
 import { AppError } from '../utils/response.utils.js';
@@ -64,6 +65,118 @@ function calendarMonthKeyForDate(date) {
   return formatMonthKey(date.getUTCMonth() + 1, date.getUTCFullYear());
 }
 
+function hasField(data, key) {
+  return Object.prototype.hasOwnProperty.call(data, key);
+}
+
+function oidString(value) {
+  return value?.toString?.() || value;
+}
+
+function maybeObjectId(value) {
+  return value ? new ObjectId(value) : null;
+}
+
+function addTransactionDeltas(deltas, transaction, multiplier = 1) {
+  const [sourceDelta, destDelta] = balanceDelta(transaction.type, transaction.amount);
+  if (sourceDelta !== null) addAccountDelta(deltas, transaction.accountId, sourceDelta * multiplier);
+  if (destDelta !== null && transaction.toAccountId) addAccountDelta(deltas, transaction.toAccountId, destDelta * multiplier);
+}
+
+function accountDeltasForReplacement(existing, next) {
+  const deltas = new Map();
+  addTransactionDeltas(deltas, existing, -1);
+  addTransactionDeltas(deltas, next, 1);
+  return deltas;
+}
+
+function transactionUnsupported(error) {
+  const message = String(error?.message || '').toLowerCase();
+  return (
+    error?.code === 20 ||
+    error?.codeName === 'IllegalOperation' ||
+    message.includes('transaction numbers are only allowed') ||
+    message.includes('replica set member or mongos')
+  );
+}
+
+async function applyAccountDeltas(userId, deltas, { session } = {}) {
+  const applied = [];
+  for (const [accountId, delta] of deltas.entries()) {
+    if (!delta) continue;
+    const result = await AccountModel.col().updateOne(
+      { _id: new ObjectId(accountId), userId },
+      { $inc: { currentBalance: delta }, $set: { updatedAt: new Date() } },
+      { session }
+    );
+    if (result.matchedCount !== 1) throw new AppError('Account balance update failed', 409);
+    applied.push([accountId, delta]);
+  }
+  return applied;
+}
+
+async function rollbackAccountDeltas(userId, applied) {
+  for (const [accountId, delta] of [...applied].reverse()) {
+    try {
+      await AccountModel.col().updateOne(
+        { _id: new ObjectId(accountId), userId },
+        { $inc: { currentBalance: -delta }, $set: { updatedAt: new Date() } }
+      );
+    } catch (error) {
+      console.error('Transaction update rollback failed:', error.message);
+    }
+  }
+}
+
+async function writeTransactionReplacement(userId, id, update, deltas, { session } = {}) {
+  await applyAccountDeltas(userId, deltas, { session });
+  const result = await TransactionModel.col().findOneAndUpdate(
+    { _id: new ObjectId(id), userId, status: { $ne: 'deleted' } },
+    { $set: { ...update, updatedAt: new Date() } },
+    { returnDocument: 'after', session }
+  );
+  const updated = result?.value || result;
+  if (!updated) throw new AppError('Transaction update failed', 409);
+  return updated;
+}
+
+async function writeTransactionReplacementWithRollback(userId, id, update, deltas) {
+  const applied = [];
+  try {
+    applied.push(...await applyAccountDeltas(userId, deltas));
+    const result = await TransactionModel.col().findOneAndUpdate(
+      { _id: new ObjectId(id), userId, status: { $ne: 'deleted' } },
+      { $set: { ...update, updatedAt: new Date() } },
+      { returnDocument: 'after' }
+    );
+    const updated = result?.value || result;
+    if (!updated) throw new AppError('Transaction update failed', 409);
+    return updated;
+  } catch (error) {
+    await rollbackAccountDeltas(userId, applied);
+    throw error;
+  }
+}
+
+async function writeTransactionReplacementConsistently(userId, id, update, deltas) {
+  let session = null;
+  try {
+    session = getClient().startSession();
+    let updated = null;
+    await session.withTransaction(async () => {
+      updated = await writeTransactionReplacement(userId, id, update, deltas, { session });
+    });
+    return updated;
+  } catch (error) {
+    if (transactionUnsupported(error)) {
+      return writeTransactionReplacementWithRollback(userId, id, update, deltas);
+    }
+    throw error;
+  } finally {
+    if (session) await session.endSession();
+  }
+}
+
 async function periodForTransactionDate(userId, date, data = {}) {
   if (data.financialPeriodId) {
     validateObjectId(data.financialPeriodId, 'financialPeriodId');
@@ -102,8 +215,11 @@ export const TransactionService = {
     const filter = {};
 
     if (query.type) filter.type = query.type;
-    if (query.categoryId && isValidObjectId(query.categoryId))
+    if (query.categoryId === 'uncategorised') {
+      filter.categoryId = null;
+    } else if (query.categoryId && isValidObjectId(query.categoryId)) {
       filter.categoryId = new ObjectId(query.categoryId);
+    }
     if (query.accountId && isValidObjectId(query.accountId))
       filter.accountId = new ObjectId(query.accountId);
     if (query.financialPeriodId && isValidObjectId(query.financialPeriodId))
@@ -217,34 +333,74 @@ export const TransactionService = {
     if (!existing) throw new AppError('Transaction not found', 404);
     if (!isTrue(data.allowClosedPeriodCorrection)) await assertOpenTransactionPeriod(userId, existing);
 
-    const update = {};
-    if (data.description !== undefined) update.description = sanitizeString(data.description, 500);
-    if (data.notes !== undefined) update.notes = sanitizeString(data.notes, 500);
-    if (data.paymentMethod !== undefined) {
-      validateEnum(data.paymentMethod, PAYMENT_METHODS, 'paymentMethod');
-      update.paymentMethod = data.paymentMethod;
-    }
-    if (data.date !== undefined) {
-      const d = validateDate(data.date);
-      update.date = d;
-      update.budgetMonth = calendarMonthKeyForDate(d);
-      update.calendarMonthKey = calendarMonthKeyForDate(d);
-      const financialPeriod = await periodForTransactionDate(userId, d, data);
-      update.financialPeriodId = financialPeriod?._id || null;
-    } else if (data.financialPeriodId !== undefined) {
-      const financialPeriod = await periodForTransactionDate(userId, existing.date, data);
-      update.financialPeriodId = financialPeriod?._id || null;
-    }
-    if (data.categoryId !== undefined) {
-      validateObjectId(data.categoryId, 'categoryId');
-      update.categoryId = new ObjectId(data.categoryId);
+    const nextType = hasField(data, 'type') ? validateEnum(data.type, TRANSACTION_TYPES, 'type') : existing.type;
+    const nextAmount = hasField(data, 'amount') ? p(validatePositiveAmount(data.amount, 'amount')) : existing.amount;
+    const nextDate = hasField(data, 'date') ? validateDate(data.date) : existing.date;
+    const nextAccountId = hasField(data, 'accountId')
+      ? validateObjectId(data.accountId, 'accountId')
+      : oidString(existing.accountId);
+    const nextToAccountId = nextType === 'transfer'
+      ? hasField(data, 'toAccountId')
+        ? validateObjectId(data.toAccountId, 'toAccountId')
+        : oidString(existing.toAccountId)
+      : null;
+    const nextCategoryId = nextType === 'transfer'
+      ? null
+      : hasField(data, 'categoryId')
+        ? data.categoryId
+          ? validateObjectId(data.categoryId, 'categoryId')
+          : null
+        : oidString(existing.categoryId);
+
+    if (nextType === 'transfer' && !nextToAccountId) throw new AppError('toAccountId required for transfer', 400);
+    if (nextType === 'transfer' && nextToAccountId === nextAccountId) {
+      throw new AppError('Transfer source and destination accounts must be different', 400);
     }
 
-    // Amount/type changes require balance reversal — not supported for simplicity
-    // Users should delete and re-create if amount/type changes
+    const account = await AccountModel.findByIdForUser(nextAccountId, userId);
+    if (!account || account.status === 'archived') throw new AppError('Account not found', 404);
+    if (nextToAccountId) {
+      const toAccount = await AccountModel.findByIdForUser(nextToAccountId, userId);
+      if (!toAccount || toAccount.status === 'archived') throw new AppError('Destination account not found', 404);
+    }
+    if (nextCategoryId) {
+      const category = await CategoryModel.findByIdForUser(nextCategoryId, userId);
+      if (!category || category.status === 'archived') throw new AppError('Category not found', 404);
+    }
 
-    const updated = await TransactionModel.updateById(id, update, { userId });
-    await AuditService.log('transaction', id, 'update', existing, update, userId);
+    const paymentMethod = hasField(data, 'paymentMethod')
+      ? data.paymentMethod
+        ? validateEnum(data.paymentMethod, PAYMENT_METHODS, 'paymentMethod')
+        : null
+      : existing.paymentMethod || null;
+    const financialPeriod = await periodForTransactionDate(userId, nextDate, data);
+    const update = {
+      type: nextType,
+      amount: nextAmount,
+      date: nextDate,
+      accountId: new ObjectId(nextAccountId),
+      toAccountId: maybeObjectId(nextToAccountId),
+      categoryId: maybeObjectId(nextCategoryId),
+      paymentMethod,
+      budgetMonth: calendarMonthKeyForDate(nextDate),
+      calendarMonthKey: calendarMonthKeyForDate(nextDate),
+      financialPeriodId: financialPeriod?._id || null,
+    };
+
+    if (hasField(data, 'description')) update.description = sanitizeString(data.description || '', 500);
+    if (hasField(data, 'notes')) update.notes = sanitizeString(data.notes || '', 500);
+
+    const nextTransaction = { ...existing, ...update };
+    const deltas = accountDeltasForReplacement(existing, nextTransaction);
+    const updated = await writeTransactionReplacementConsistently(userId, id, update, deltas);
+    await AuditService.log(
+      'transaction',
+      id,
+      isTrue(data.allowClosedPeriodCorrection) ? 'correction' : 'update',
+      existing,
+      updated,
+      userId
+    );
     invalidateTransactionCaches(userId);
     return serialize(updated);
   },

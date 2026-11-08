@@ -69,9 +69,30 @@ export const TransactionModel = {
           status: { $ne: 'deleted' },
         },
       },
-      { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
+      { $group: { _id: '$categoryId', total: { $sum: '$amount' }, count: { $sum: 1 } } },
+      { $sort: { total: -1 } },
     ];
     return base.aggregate(pipeline);
+  },
+
+  async sumByAccountsForWindow(userId, accountIds = [], start, end, types = ['expense']) {
+    const ids = accountIds.filter(Boolean).map((id) => new ObjectId(id));
+    if (ids.length === 0) return { total: 0, count: 0 };
+
+    const pipeline = [
+      {
+        $match: {
+          userId,
+          accountId: { $in: ids },
+          date: { $gte: start, $lte: end },
+          type: { $in: types },
+          status: { $ne: 'deleted' },
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
+    ];
+    const result = await base.aggregate(pipeline);
+    return { total: result[0]?.total || 0, count: result[0]?.count || 0 };
   },
 
   async dashboardSummary(userId, start, end) {
@@ -105,7 +126,7 @@ export const TransactionModel = {
           ],
           expenseCategories: [
             { $match: { type: 'expense' } },
-            { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
+            { $group: { _id: '$categoryId', total: { $sum: '$amount' }, count: { $sum: 1 } } },
             { $sort: { total: -1 } },
           ],
         },
@@ -145,7 +166,7 @@ export const TransactionModel = {
           ],
           expenseCategories: [
             { $match: { type: { $in: OUTFLOW_TYPES } } },
-            { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
+            { $group: { _id: '$categoryId', total: { $sum: '$amount' }, count: { $sum: 1 } } },
             { $sort: { total: -1 } },
           ],
         },

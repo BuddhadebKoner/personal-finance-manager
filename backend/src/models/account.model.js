@@ -9,7 +9,7 @@ export const AccountModel = {
   async findAllForUser(userId, includeArchived = false) {
     const filter = { userId };
     if (!includeArchived) filter.status = { $ne: 'archived' };
-    return base.findAll(filter, { sort: { name: 1 } });
+    return base.findAll(filter, { sort: { isFavorite: -1, name: 1 } });
   },
 
   async findByIdForUser(id, userId) {
@@ -31,6 +31,12 @@ export const AccountModel = {
     ];
     const result = await base.aggregate(pipeline);
     return result[0]?.total || 0;
+  },
+
+  async countFavoritesForUser(userId, excludeId = null) {
+    const filter = { userId, status: { $ne: 'archived' }, isFavorite: true };
+    if (excludeId) filter._id = { $ne: new ObjectId(excludeId) };
+    return base.col().countDocuments(filter);
   },
 
   async getBalancesMap(userId) {

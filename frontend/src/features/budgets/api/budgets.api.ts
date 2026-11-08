@@ -31,6 +31,12 @@ export interface BudgetAllocationVariables {
   data: BudgetAllocationPayload;
 }
 
+export interface BulkBudgetAllocationVariables {
+  budgetId: string;
+  allocations: BudgetAllocationPayload[];
+  skipDuplicates?: boolean;
+}
+
 export interface UpdateBudgetAllocationVariables extends BudgetAllocationVariables {
   allocationId: string;
 }
@@ -173,6 +179,18 @@ export const budgetsApi = {
       path: apiEndpoints.budgets.allocations(budgetId),
       method: "POST",
       body: data,
+    });
+  },
+
+  addAllocations({
+    budgetId,
+    allocations,
+    skipDuplicates = false,
+  }: BulkBudgetAllocationVariables): Promise<UnknownRecord> {
+    return apiRequest({
+      path: apiEndpoints.budgets.allocationsBulk(budgetId),
+      method: "POST",
+      body: { allocations, skipDuplicates },
     });
   },
 

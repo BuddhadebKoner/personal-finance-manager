@@ -7,9 +7,22 @@ import { CACHE_KEYS, ACCOUNT_TYPES } from '../constants/index.js';
 import { validateEnum, requireFields, sanitizeString } from '../validators/common.validator.js';
 import { isValidObjectId } from '../utils/objectid.utils.js';
 
+const FAVORITE_ACCOUNT_LIMIT = 3;
+
 function serialize(a) {
   if (!a) return null;
   return { ...a, openingBalance: r(a.openingBalance), currentBalance: r(a.currentBalance) };
+}
+
+function parseBoolean(value) {
+  return value === true || value === 'true';
+}
+
+async function assertFavoriteLimit(userId, excludeId = null) {
+  const favoriteCount = await AccountModel.countFavoritesForUser(userId, excludeId);
+  if (favoriteCount >= FAVORITE_ACCOUNT_LIMIT) {
+    throw new AppError(`You can star up to ${FAVORITE_ACCOUNT_LIMIT} accounts`, 409);
+  }
 }
 
 export const AccountService = {
@@ -33,6 +46,8 @@ export const AccountService = {
   async create(userId, data) {
     requireFields(data, ['name', 'type']);
     validateEnum(data.type, ACCOUNT_TYPES, 'type');
+    const isFavorite = parseBoolean(data.isFavorite);
+    if (isFavorite) await assertFavoriteLimit(userId);
 
     const doc = {
       userId,
@@ -41,6 +56,7 @@ export const AccountService = {
       openingBalance: p(data.openingBalance || 0),
       currentBalance: p(data.openingBalance || 0),
       institution: sanitizeString(data.institution || '', 100) || null,
+      isFavorite,
       status: 'active',
     };
 
@@ -59,6 +75,11 @@ export const AccountService = {
     if (data.name !== undefined) update.name = sanitizeString(data.name, 100);
     if (data.institution !== undefined) update.institution = sanitizeString(data.institution, 100);
     if (data.type !== undefined) validateEnum(data.type, ACCOUNT_TYPES, 'type') && (update.type = data.type);
+    if (data.isFavorite !== undefined) {
+      const isFavorite = parseBoolean(data.isFavorite);
+      if (isFavorite && !existing.isFavorite) await assertFavoriteLimit(userId, id);
+      update.isFavorite = isFavorite;
+    }
 
     const updated = await AccountModel.updateById(id, update, { userId });
     await AuditService.log('account', id, 'update', existing, update, userId);
@@ -71,8 +92,8 @@ export const AccountService = {
     const existing = await AccountModel.findByIdForUser(id, userId);
     if (!existing) throw new AppError('Account not found', 404);
 
-    const updated = await AccountModel.archiveById(id, { userId });
-    await AuditService.log('account', id, 'archive', existing, { status: 'archived' }, userId);
+    const updated = await AccountModel.updateById(id, { status: 'archived', isFavorite: false }, { userId });
+    await AuditService.log('account', id, 'archive', existing, { status: 'archived', isFavorite: false }, userId);
     invalidateUserScopedCache(userId);
     return serialize(updated);
   },

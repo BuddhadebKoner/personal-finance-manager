@@ -43,6 +43,7 @@ export async function ensureIndexes() {
   await Promise.all([
     _db.collection('accounts').createIndexes([
       { key: { userId: 1, status: 1 } },
+      { key: { userId: 1, isFavorite: -1, status: 1, name: 1 } },
       { key: { userId: 1, name: 1 }, unique: true },
     ]),
     _db.collection('categories').createIndexes([

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { LockKeyhole, Moon, Sun } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 
 import { useTheme } from "@/contexts/theme-context";
 import { useLogin } from "@/features/api-hooks";
@@ -24,7 +24,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
       <section className="login-card" aria-labelledby="login-title">
         <div className="login-card__header">
           <div className="brand-icon">
-            <LockKeyhole aria-hidden="true" size={20} />
+            <img alt="Personal Finance Manager logo" src="/logo.png" />
           </div>
           <button
             aria-label="Toggle color theme"

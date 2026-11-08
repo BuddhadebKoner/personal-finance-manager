@@ -70,13 +70,31 @@ export const BudgetModel = {
     );
   },
 
-  async addAllocation(id, userId, allocation) {
+  async addAllocation(id, userId, allocation, extraSet = {}) {
     const alloc = { ...allocation, _id: new ObjectId(), createdAt: new Date() };
     await base.col().updateOne(
       { _id: new ObjectId(id), userId },
-      { $push: { allocations: alloc }, $set: { updatedAt: new Date() } }
+      { $push: { allocations: alloc }, $set: { ...extraSet, updatedAt: new Date() } }
     );
     return alloc;
+  },
+
+  async addAllocations(id, userId, allocations, extraSet = {}) {
+    const stamped = allocations.map((allocation) => ({
+      ...allocation,
+      _id: new ObjectId(),
+      createdAt: new Date(),
+    }));
+    const budget = await base.col().findOneAndUpdate(
+      { _id: new ObjectId(id), userId },
+      {
+        $push: { allocations: { $each: stamped } },
+        $set: { ...extraSet, updatedAt: new Date() },
+      },
+      { returnDocument: 'after' }
+    );
+
+    return { budget, allocations: stamped };
   },
 
   async updateAllocation(budgetId, userId, allocationId, data) {

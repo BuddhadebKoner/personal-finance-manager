@@ -1,5 +1,4 @@
 import {
-  BadgeIndianRupee,
   BarChart3,
   CalendarDays,
   FolderTree,
@@ -46,6 +45,7 @@ const primaryNav: NavEntry[] = [
 ];
 
 const secondaryNav: NavEntry[] = [
+  { to: "/transactions", label: "Transactions", icon: ReceiptText },
   { to: "/categories", label: "Categories", icon: FolderTree },
   { to: "/loans", label: "Loans", icon: Landmark },
   { to: "/investments", label: "Investments", icon: TrendingUp },
@@ -92,7 +92,7 @@ export function AppLayout({ onLogout }: AppLayoutProps) {
     <div className="app-shell">
       <aside className="desktop-sidebar" aria-label="Primary navigation">
         <div className="brand-mark">
-          <BadgeIndianRupee aria-hidden="true" size={20} />
+          <img alt="" src="/logo.png" />
           <div>
             <strong>Finance</strong>
             <span>Private manager</span>
@@ -162,7 +162,7 @@ export function AppLayout({ onLogout }: AppLayoutProps) {
         <aside className="mobile-drawer__panel" aria-label="Mobile navigation menu">
           <div className="mobile-drawer__header">
             <div className="brand-mark">
-              <BadgeIndianRupee aria-hidden="true" size={20} />
+              <img alt="" src="/logo.png" />
               <div>
                 <strong>Finance</strong>
                 <span>Private manager</span>
