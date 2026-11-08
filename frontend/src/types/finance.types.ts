@@ -177,6 +177,7 @@ export interface RecurringRule extends BaseEntity {
 }
 
 export type DashboardData = UnknownRecord;
+export type CalendarData = UnknownRecord;
 export type ReportData = UnknownRecord;
 export type SystemData = UnknownRecord;
 export type HealthData = UnknownRecord;

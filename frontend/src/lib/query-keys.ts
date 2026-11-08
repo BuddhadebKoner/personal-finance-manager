@@ -26,6 +26,11 @@ export const queryKeys = {
     financialHealth: (value?: QueryParams) =>
       ["dashboard", "financial-health", params(value)] as const,
   },
+  calendar: {
+    all: ["calendar"] as const,
+    month: (value?: QueryParams) => ["calendar", "month", params(value)] as const,
+    day: (value?: QueryParams) => ["calendar", "day", params(value)] as const,
+  },
   accounts: {
     all: ["accounts"] as const,
     lists: () => ["accounts", "list"] as const,

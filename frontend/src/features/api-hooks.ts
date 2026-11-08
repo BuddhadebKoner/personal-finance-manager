@@ -2,6 +2,7 @@ export * from "@/features/accounts/hooks/accounts.queries";
 export * from "@/features/auth/hooks/auth.queries";
 export * from "@/features/budget-templates/hooks/budget-templates.queries";
 export * from "@/features/budgets/hooks/budgets.queries";
+export * from "@/features/calendar/hooks/calendar.queries";
 export * from "@/features/categories/hooks/categories.queries";
 export * from "@/features/dashboard/hooks/dashboard.queries";
 export * from "@/features/exports/hooks/exports.queries";

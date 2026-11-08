@@ -100,6 +100,55 @@ export const TransactionModel = {
     };
   },
 
+  async calendarMonthSummary(userId, start, end) {
+    const pipeline = [
+      {
+        $match: {
+          userId,
+          date: { $gte: start, $lte: end },
+          status: { $ne: 'deleted' },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            day: { $dateToString: { date: '$date', format: '%Y-%m-%d', timezone: 'UTC' } },
+            type: '$type',
+          },
+          total: { $sum: '$amount' },
+          count: { $sum: 1 },
+        },
+      },
+      {
+        $group: {
+          _id: '$_id.day',
+          totals: {
+            $push: {
+              type: '$_id.type',
+              total: '$total',
+              count: '$count',
+            },
+          },
+          count: { $sum: '$count' },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ];
+
+    return base.aggregate(pipeline);
+  },
+
+  async findByDay(userId, start, end) {
+    return base.findAll(
+      {
+        userId,
+        date: { $gte: start, $lte: end },
+        status: { $ne: 'deleted' },
+      },
+      { sort: { date: -1, createdAt: -1 } }
+    );
+  },
+
   async sumByCategoryForMonth(userId, monthKey, categoryId) {
     const pipeline = [
       {

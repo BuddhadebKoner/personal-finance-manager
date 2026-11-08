@@ -10,6 +10,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { AmountLevelInput } from "@/features/transactions/components/AmountLevelInput";
 import { formatAccountOptionLabel, todayInputValue } from "@/lib/formatters";
 import type { Account, Category, TransactionPayload } from "@/types/finance.types";
 import { isApiError } from "@/types/api.types";
@@ -24,6 +25,7 @@ const transactionTypes = [
   "loan-payment",
   "loan-disbursement",
 ];
+const balanceLimitedTypes = ["expense", "transfer", "savings", "investment", "loan-payment"];
 
 type TransactionFormState = Omit<TransactionPayload, "amount"> & {
   amount: string;
@@ -57,6 +59,10 @@ export function TransactionCreateDialog({ trigger }: { trigger: ReactNode }) {
   const categoryList = categories.data ?? [];
   const selectedAccountId = String(form.accountId ?? "");
   const selectedDestinationId = String(form.toAccountId ?? "");
+  const selectedAccount = accountList.find((account: Account) => account._id === selectedAccountId);
+  const amountMax = balanceLimitedTypes.includes(String(form.type))
+    ? Math.max(Number(selectedAccount?.currentBalance ?? 0), 10_000)
+    : 200_000;
   const amountValue = Number(form.amount);
   const canSubmit = Boolean(
     selectedAccountId &&
@@ -119,18 +125,13 @@ export function TransactionCreateDialog({ trigger }: { trigger: ReactNode }) {
               ))}
             </select>
           </label>
-          <label>
-            Amount
-            <input
-              min="1"
-              inputMode="decimal"
-              placeholder="0.00"
-              required
-              type="number"
+          <div className="form-grid__wide">
+            <AmountLevelInput
+              max={amountMax}
               value={form.amount}
-              onChange={(event) => updateForm("amount", event.target.value)}
+              onChange={(nextValue) => updateForm("amount", nextValue)}
             />
-          </label>
+          </div>
           <label>
             Date
             <input

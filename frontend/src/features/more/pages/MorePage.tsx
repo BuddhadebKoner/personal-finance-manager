@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  CalendarDays,
   FolderTree,
   Landmark,
   Repeat2,
@@ -12,6 +13,12 @@ import { Link } from "react-router-dom";
 import { PageHeader } from "@/components/shared/page";
 
 const links = [
+  {
+    to: "/calendar",
+    label: "Calendar",
+    description: "Inspect month-wise activity and each day transactions.",
+    icon: CalendarDays,
+  },
   {
     to: "/categories",
     label: "Categories",

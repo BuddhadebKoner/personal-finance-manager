@@ -8,6 +8,7 @@ function invalidateTransactionDependents(queryClient: ReturnType<typeof useQuery
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.transactions.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.calendar.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.budgets.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.reports.all }),

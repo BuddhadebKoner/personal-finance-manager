@@ -4,6 +4,7 @@ import authRoutes from './auth.routes.js';
 import accountRoutes from './account.routes.js';
 import budgetRoutes from './budget.routes.js';
 import budgetTemplateRoutes from './budgetTemplate.routes.js';
+import calendarRoutes from './calendar.routes.js';
 import categoryRoutes from './category.routes.js';
 import dashboardRoutes from './dashboard.routes.js';
 import exportRoutes from './export.routes.js';
@@ -21,6 +22,7 @@ router.use('/auth', authRoutes);
 router.use(authenticate);
 
 router.use('/dashboard', dashboardRoutes);
+router.use('/calendar', calendarRoutes);
 router.use('/accounts', accountRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/transactions', transactionRoutes);

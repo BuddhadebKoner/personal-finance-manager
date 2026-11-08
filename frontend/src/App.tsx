@@ -5,6 +5,7 @@ import { ToastViewport } from "@/components/shared/toast-viewport";
 import { AccountsPage } from "@/features/accounts/pages/AccountsPage";
 import { LoginPage } from "@/features/auth/pages/LoginPage";
 import { BudgetsPage } from "@/features/budgets/pages/BudgetsPage";
+import { CalendarPage } from "@/features/calendar/pages/CalendarPage";
 import { CategoriesPage } from "@/features/categories/pages/CategoriesPage";
 import { HomePage } from "@/features/dashboard/pages/HomePage";
 import { GoalsPage } from "@/features/goals/pages/GoalsPage";
@@ -26,6 +27,7 @@ function AppRoutes({ onLogout }: { onLogout: () => void }) {
         <Route element={<AppLayout onLogout={onLogout} />} path="/">
           <Route index element={<HomePage />} />
           <Route element={<TransactionsPage />} path="activity" />
+          <Route element={<CalendarPage />} path="calendar" />
           <Route element={<BudgetsPage />} path="budgets" />
           <Route element={<AccountsPage />} path="accounts" />
           <Route element={<MorePage />} path="more" />

@@ -19,6 +19,10 @@ export const apiEndpoints = {
     netWorth: "/dashboard/net-worth",
     financialHealth: "/dashboard/financial-health",
   },
+  calendar: {
+    month: "/calendar/month",
+    day: "/calendar/day",
+  },
   accounts: {
     list: "/accounts",
     detail: (id: string) => byId("/accounts", id),

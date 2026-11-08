@@ -8,6 +8,7 @@ function invalidateBudgetDependents(queryClient: ReturnType<typeof useQueryClien
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.budgets.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.calendar.all }),
     queryClient.invalidateQueries({ queryKey: queryKeys.reports.all }),
   ]);
 }

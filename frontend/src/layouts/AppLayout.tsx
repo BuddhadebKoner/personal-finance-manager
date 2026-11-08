@@ -1,6 +1,7 @@
 import {
   BadgeIndianRupee,
   BarChart3,
+  CalendarDays,
   FolderTree,
   Home,
   Landmark,
@@ -39,6 +40,7 @@ type NavEntry = {
 const primaryNav: NavEntry[] = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/activity", label: "Activity", icon: ReceiptText },
+  { to: "/calendar", label: "Calendar", icon: CalendarDays },
   { to: "/budgets", label: "Budgets", icon: PiggyBank },
   { to: "/accounts", label: "Accounts", icon: WalletCards },
 ];
