@@ -52,6 +52,14 @@ export function useDashboardNetWorth(params?: QueryParams) {
   });
 }
 
+export function useDashboardFinancialPeriod(params?: QueryParams) {
+  return useQuery({
+    queryKey: queryKeys.dashboard.financialPeriod(params),
+    queryFn: ({ signal }) => dashboardApi.financialPeriod({ params, signal }),
+    ...dashboardRealtimeOptions,
+  });
+}
+
 export function useDashboardFinancialHealth(params?: QueryParams) {
   return useQuery({
     queryKey: queryKeys.dashboard.financialHealth(params),

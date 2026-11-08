@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRightLeft, Monitor, Moon, RotateCcw, Search, ShieldAlert, Sun } from "lucide-react";
+import { startRegistration } from "@simplewebauthn/browser";
 
 import { PageHeader, SectionTitle, Surface } from "@/components/shared/page";
 import { ErrorState, LoadingState } from "@/components/shared/states";
@@ -16,6 +17,8 @@ import {
 } from "@/features/api-hooks";
 import { asRecord, currentMonthYear, formatCurrency, formatNumber, getNumber, getString } from "@/lib/formatters";
 import type { BudgetCarryForwardMode, BudgetMaintenanceResult } from "@/types/finance.types";
+import { authApi, type Passkey } from "@/features/auth/api/auth.api";
+import { toast } from "@/lib/toast";
 
 interface MonthYear {
   month: number;
@@ -109,6 +112,46 @@ export function SettingsPage() {
   const resetMonth = useResetBudgetMonth();
   const previewCarryForward = usePreviewCarryForwardBudget();
   const carryForward = useCarryForwardBudget();
+  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+
+  useEffect(() => {
+    void authApi.listPasskeys().then(setPasskeys).catch(() => {
+      toast.error("Could not load passkeys");
+    });
+  }, []);
+
+  async function registerPasskey() {
+    setPasskeyBusy(true);
+    try {
+      const options = await authApi.registrationOptions();
+      const response = await startRegistration({ optionsJSON: options });
+      await authApi.verifyRegistration(response);
+      setPasskeys(await authApi.listPasskeys());
+      toast.success("Passkey registered");
+    } catch (error) {
+      toast.error("Could not register passkey", {
+        description: error instanceof Error ? error.message : "Passkey registration was not completed.",
+      });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function removePasskey(credentialID: string) {
+    setPasskeyBusy(true);
+    try {
+      await authApi.removePasskey(credentialID);
+      setPasskeys((current) => current.filter((passkey) => passkey.credentialID !== credentialID));
+      toast.success("Passkey removed");
+    } catch (error) {
+      toast.error("Could not remove passkey", {
+        description: error instanceof Error ? error.message : "The passkey could not be removed.",
+      });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
 
   function updateResetForm(field: keyof typeof resetForm, value: number | boolean) {
     setResetForm((current) => ({ ...current, [field]: value }));
@@ -184,6 +227,7 @@ export function SettingsPage() {
               <span>Username</span>
               <strong>{user.data?.username ?? "Admin"}</strong>
             </div>
+
             <div>
               <span>Currency</span>
               <strong>INR</strong>
@@ -213,6 +257,33 @@ export function SettingsPage() {
           </div>
         </Surface>
       </div>
+
+      <Surface>
+        <SectionTitle
+          title="Passkeys"
+          description="Use your device fingerprint, face recognition, or PIN to reveal protected dashboard values."
+        />
+        <button className="button button--secondary" type="button" disabled={passkeyBusy} onClick={() => void registerPasskey()}>
+          {passkeyBusy ? "Working..." : "Register this device"}
+        </button>
+        {passkeys.length > 0 ? (
+          <div className="list-stack">
+            {passkeys.map((passkey) => (
+              <article className="list-row" key={passkey.credentialID}>
+                <span>
+                  <strong>{passkey.nickname}</strong>
+                  <small>{passkey.createdAt ? new Date(passkey.createdAt).toLocaleDateString() : "Registered device"}</small>
+                </span>
+                <button className="button button--secondary" type="button" disabled={passkeyBusy} onClick={() => void removePasskey(passkey.credentialID)}>
+                  Remove
+                </button>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p>No passkeys registered yet.</p>
+        )}
+      </Surface>
 
       <Surface>
         <SectionTitle title="System" />

@@ -104,9 +104,14 @@ export const BudgetTemplateService = {
     if (!template) throw new AppError('Budget template not found', 404);
 
     return BudgetService.create(userId, {
-      name: data.name || `${template.name} ${data.month}/${data.year}`,
+      name: data.name || `${template.name} ${data.periodStartDate || data.month}/${data.periodEndDate || data.year}`,
       month: data.month,
       year: data.year,
+      periodStartDate: data.periodStartDate || data.startDate,
+      periodEndDate: data.periodEndDate || data.endDate,
+      timezone: data.timezone,
+      periodType: data.periodType,
+      status: data.status,
       incomeAllocation: data.incomeAllocation ?? r(template.incomeAllocation || 0),
       notes: data.notes,
       allocations: (template.allocations || []).map((a) => ({

@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { TransactionModel } from '../models/transaction.model.js';
 import { AccountModel } from '../models/account.model.js';
+import { BudgetModel } from '../models/budget.model.js';
 import { CategoryModel } from '../models/category.model.js';
 import { AuditService } from './audit.service.js';
 import { invalidateUserScopedCache } from '../utils/cache.utils.js';
@@ -16,7 +17,7 @@ import {
   validateObjectId,
 } from '../validators/common.validator.js';
 import { isValidObjectId } from '../utils/objectid.utils.js';
-import { formatMonthKey, normalizeDate } from '../utils/date.utils.js';
+import { formatMonthKey } from '../utils/date.utils.js';
 import { parsePagination, buildPaginationMeta } from '../utils/pagination.utils.js';
 
 function serialize(t) {
@@ -55,6 +56,46 @@ function invalidateTransactionCaches(userId) {
   invalidateUserScopedCache(userId);
 }
 
+function isTrue(value) {
+  return value === true || value === 'true';
+}
+
+function calendarMonthKeyForDate(date) {
+  return formatMonthKey(date.getUTCMonth() + 1, date.getUTCFullYear());
+}
+
+async function periodForTransactionDate(userId, date, data = {}) {
+  if (data.financialPeriodId) {
+    validateObjectId(data.financialPeriodId, 'financialPeriodId');
+    const budget = await BudgetModel.findByIdForUser(data.financialPeriodId, userId);
+    if (!budget) throw new AppError('Financial period not found', 404);
+    if (budget.status === 'closed' && !isTrue(data.allowClosedPeriodCorrection)) {
+      throw new AppError('This transaction belongs to a closed financial period', 409);
+    }
+    if (budget.periodStartUtc && budget.effectiveEndExclusiveUtc) {
+      if (date < budget.periodStartUtc || date >= budget.effectiveEndExclusiveUtc) {
+        throw new AppError('Transaction date is outside the selected financial period', 400);
+      }
+    }
+    return budget;
+  }
+
+  const active = await BudgetModel.findPeriodContainingDate(userId, date, ['active']);
+  if (active) return active;
+
+  const closed = await BudgetModel.findPeriodContainingDate(userId, date, ['closed']);
+  if (closed && !isTrue(data.allowClosedPeriodCorrection)) {
+    throw new AppError('This transaction date belongs to a closed financial period', 409);
+  }
+  return closed || null;
+}
+
+async function assertOpenTransactionPeriod(userId, transaction) {
+  if (!transaction.financialPeriodId) return;
+  const budget = await BudgetModel.findByIdForUser(transaction.financialPeriodId.toString(), userId);
+  if (budget?.status === 'closed') throw new AppError('Transactions in closed financial periods cannot be changed', 409);
+}
+
 export const TransactionService = {
   async getAll(userId, query = {}) {
     const pagination = parsePagination(query);
@@ -65,6 +106,8 @@ export const TransactionService = {
       filter.categoryId = new ObjectId(query.categoryId);
     if (query.accountId && isValidObjectId(query.accountId))
       filter.accountId = new ObjectId(query.accountId);
+    if (query.financialPeriodId && isValidObjectId(query.financialPeriodId))
+      filter.financialPeriodId = new ObjectId(query.financialPeriodId);
     if (query.month && query.year)
       filter.budgetMonth = formatMonthKey(parseInt(query.month), parseInt(query.year));
     if (query.from || query.to) {
@@ -128,7 +171,8 @@ export const TransactionService = {
       if (!cat) throw new AppError('Category not found', 404);
     }
 
-    const budgetMonth = data.budgetMonth || formatMonthKey(date.getUTCMonth() + 1, date.getUTCFullYear());
+    const budgetMonth = data.budgetMonth || calendarMonthKeyForDate(date);
+    const financialPeriod = await periodForTransactionDate(userId, date, data);
 
     const doc = {
       userId,
@@ -145,6 +189,8 @@ export const TransactionService = {
       isRecurring: !!data.isRecurring,
       recurringRuleId: data.recurringRuleId ? new ObjectId(data.recurringRuleId) : null,
       budgetMonth,
+      calendarMonthKey: calendarMonthKeyForDate(date),
+      financialPeriodId: financialPeriod?._id || null,
       status: 'active',
     };
 
@@ -169,6 +215,7 @@ export const TransactionService = {
     validateObjectId(id, 'transaction ID');
     const existing = await TransactionModel.findById(id, { userId, status: { $ne: 'deleted' } });
     if (!existing) throw new AppError('Transaction not found', 404);
+    if (!isTrue(data.allowClosedPeriodCorrection)) await assertOpenTransactionPeriod(userId, existing);
 
     const update = {};
     if (data.description !== undefined) update.description = sanitizeString(data.description, 500);
@@ -180,7 +227,13 @@ export const TransactionService = {
     if (data.date !== undefined) {
       const d = validateDate(data.date);
       update.date = d;
-      update.budgetMonth = formatMonthKey(d.getUTCMonth() + 1, d.getUTCFullYear());
+      update.budgetMonth = calendarMonthKeyForDate(d);
+      update.calendarMonthKey = calendarMonthKeyForDate(d);
+      const financialPeriod = await periodForTransactionDate(userId, d, data);
+      update.financialPeriodId = financialPeriod?._id || null;
+    } else if (data.financialPeriodId !== undefined) {
+      const financialPeriod = await periodForTransactionDate(userId, existing.date, data);
+      update.financialPeriodId = financialPeriod?._id || null;
     }
     if (data.categoryId !== undefined) {
       validateObjectId(data.categoryId, 'categoryId');
@@ -200,6 +253,7 @@ export const TransactionService = {
     validateObjectId(id, 'transaction ID');
     const existing = await TransactionModel.findById(id, { userId, status: { $ne: 'deleted' } });
     if (!existing) throw new AppError('Transaction not found', 404);
+    await assertOpenTransactionPeriod(userId, existing);
 
     // Reverse the balance effect
     const [sourceDelta, destDelta] = balanceDelta(existing.type, existing.amount);
@@ -263,6 +317,8 @@ export const TransactionService = {
 
   async getSummary(userId, query = {}) {
     const filter = { status: { $ne: 'deleted' } };
+    if (query.financialPeriodId && isValidObjectId(query.financialPeriodId))
+      filter.financialPeriodId = new ObjectId(query.financialPeriodId);
     if (query.month && query.year)
       filter.budgetMonth = formatMonthKey(parseInt(query.month), parseInt(query.year));
     if (query.from || query.to) {

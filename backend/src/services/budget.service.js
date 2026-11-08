@@ -1,27 +1,46 @@
 import { ObjectId } from 'mongodb';
 import { BudgetModel } from '../models/budget.model.js';
+import { CarryForwardApplicationModel } from '../models/carryForwardApplication.model.js';
 import { CategoryModel } from '../models/category.model.js';
 import { TransactionModel } from '../models/transaction.model.js';
 import { MonthlySnapshotModel } from '../models/monthlySnapshot.model.js';
+import { PeriodSnapshotModel } from '../models/periodSnapshot.model.js';
 import { AuditService } from './audit.service.js';
 import { TransactionService } from './transaction.service.js';
 import { AppError } from '../utils/response.utils.js';
 import { invalidateUserScopedCache } from '../utils/cache.utils.js';
 import { p, r, percentage } from '../utils/decimal.utils.js';
-import { formatMonthKey, getCurrentMonth } from '../utils/date.utils.js';
+import {
+  DEFAULT_FINANCIAL_TIMEZONE,
+  addLocalDays,
+  addLocalMonths,
+  formatMonthKey,
+  formatLocalDate,
+  getCurrentMonth,
+  getFinancialPeriodBoundaries,
+  getMonthBoundaries,
+  getMonthLocalPeriod,
+  localDateToUtcStart,
+} from '../utils/date.utils.js';
 import {
   requireFields,
   sanitizeString,
   validateAmount,
   validateEnum,
+  validateLocalDate,
   validateMonthYear,
   validateObjectId,
   validatePositiveAmount,
 } from '../validators/common.validator.js';
-import { ROLLOVER_MODES } from '../constants/index.js';
+import { BUDGET_STATUSES, ROLLOVER_MODES } from '../constants/index.js';
 import { calcBudgetAllocation, calcRollover, calcBudgetTotals } from './calculation.service.js';
 
 const CARRY_FORWARD_MODES = ['configured', ...ROLLOVER_MODES];
+
+function localMonthYear(dateString) {
+  const [year, month] = dateString.split('-').map(Number);
+  return { month, year };
+}
 
 function moneyOrNull(value, { allowNegative = false, label = 'amount' } = {}) {
   return value === undefined || value === null || value === '' ? null : p(validateAmount(value, allowNegative, label));
@@ -51,6 +70,88 @@ function targetMonthYearFrom(data, from) {
   return validateMonthYear({ month: data.toMonth, year: data.toYear });
 }
 
+function targetBudgetIdFrom(data) {
+  if (data.toBudgetId) {
+    validateObjectId(data.toBudgetId, 'toBudgetId');
+    return data.toBudgetId;
+  }
+  if (data.targetBudgetId) {
+    validateObjectId(data.targetBudgetId, 'targetBudgetId');
+    return data.targetBudgetId;
+  }
+  return null;
+}
+
+function hasCustomPeriod(data = {}) {
+  return data.periodStartDate !== undefined || data.periodEndDate !== undefined || data.startDate !== undefined || data.endDate !== undefined;
+}
+
+function periodFieldsFromDates(data = {}) {
+  const timezone = sanitizeString(data.timezone || DEFAULT_FINANCIAL_TIMEZONE, 64) || DEFAULT_FINANCIAL_TIMEZONE;
+  const startDate = validateLocalDate(data.periodStartDate || data.startDate, 'periodStartDate');
+  const endDate = validateLocalDate(data.periodEndDate || data.endDate, 'periodEndDate');
+  if (endDate < startDate) throw new AppError('periodEndDate must be on or after periodStartDate', 400);
+
+  const boundaries = getFinancialPeriodBoundaries(startDate, endDate, timezone);
+  const { month, year } = localMonthYear(boundaries.periodStartDate);
+  return {
+    ...boundaries,
+    month,
+    year,
+    monthKey: formatMonthKey(month, year),
+    periodType: 'financial',
+  };
+}
+
+function periodFieldsFromMonth(month, year, data = {}) {
+  const timezone = sanitizeString(data.timezone || DEFAULT_FINANCIAL_TIMEZONE, 64) || DEFAULT_FINANCIAL_TIMEZONE;
+  const boundaries = getMonthLocalPeriod(month, year, timezone);
+  return {
+    ...boundaries,
+    month,
+    year,
+    monthKey: formatMonthKey(month, year),
+    periodType: data.periodType === 'financial' ? 'financial' : 'calendar',
+  };
+}
+
+function createPeriodFields(data = {}) {
+  if (hasCustomPeriod(data)) return periodFieldsFromDates(data);
+  const { month, year } = validateMonthYear(data);
+  return periodFieldsFromMonth(month, year, data);
+}
+
+function budgetRange(budget) {
+  if (budget.periodStartUtc && budget.effectiveEndExclusiveUtc) {
+    return {
+      start: new Date(budget.periodStartUtc),
+      endExclusive: new Date(budget.effectiveEndExclusiveUtc),
+    };
+  }
+  const { start, end } = getMonthBoundaries(budget.month, budget.year);
+  return { start, endExclusive: new Date(end.getTime() + 1) };
+}
+
+function isFinancialBudget(budget) {
+  return budget?.periodType === 'financial' && budget.periodStartUtc && budget.effectiveEndExclusiveUtc;
+}
+
+function defaultNextPeriodEnd(startDate) {
+  return addLocalDays(addLocalMonths(startDate, 1), -1);
+}
+
+function serializeCarryForwardSources(sources = []) {
+  return sources.map((source) => ({
+    ...source,
+    sourceBudgetId: source.sourceBudgetId?.toString?.() || source.sourceBudgetId,
+    targetBudgetId: source.targetBudgetId?.toString?.() || source.targetBudgetId,
+    sourceAllocationId: source.sourceAllocationId?.toString?.() || source.sourceAllocationId,
+    targetAllocationId: source.targetAllocationId?.toString?.() || source.targetAllocationId,
+    categoryId: source.categoryId?.toString?.() || source.categoryId,
+    amount: r(source.amount || 0),
+  }));
+}
+
 function serializeBudgetReference(budget) {
   if (!budget) return null;
   return {
@@ -59,6 +160,10 @@ function serializeBudgetReference(budget) {
     month: budget.month,
     year: budget.year,
     monthKey: budget.monthKey,
+    periodType: budget.periodType || 'calendar',
+    periodStartDate: budget.periodStartDate || null,
+    scheduledEndDate: budget.scheduledEndDate || null,
+    effectiveEndDate: budget.effectiveEndDate || null,
     status: budget.status,
     allocationCount: (budget.allocations || []).length,
   };
@@ -84,6 +189,8 @@ function serializeBudget(budget) {
   if (!budget) return null;
   return {
     ...budget,
+    approvedCarryForwardTotal: r(budget.approvedCarryForwardTotal || 0),
+    carryForwardSources: serializeCarryForwardSources(budget.carryForwardSources || []),
     incomeAllocation: r(budget.incomeAllocation || 0),
     allocations: (budget.allocations || []).map(serializeAllocation),
   };
@@ -121,6 +228,94 @@ async function getOpenBudget(userId, id) {
   return budget;
 }
 
+function budgetStatusFrom(data = {}, defaultStatus = 'active') {
+  return validateEnum(data.status || defaultStatus, BUDGET_STATUSES, 'status');
+}
+
+async function assertFinancialPeriodAvailable(userId, periodFields, status, excludeId = null) {
+  if (periodFields.periodType !== 'financial') return;
+
+  const overlap = await BudgetModel.findOverlappingPeriod(
+    userId,
+    periodFields.periodStartUtc,
+    periodFields.effectiveEndExclusiveUtc,
+    excludeId
+  );
+  if (overlap) throw new AppError('Financial period overlaps an existing budget period', 409);
+
+  if (status === 'active') {
+    const active = await BudgetModel.findActiveFinancial(userId);
+    if (active && active._id.toString() !== excludeId) {
+      throw new AppError('Close the active financial period before activating another one', 409);
+    }
+  }
+}
+
+async function carryForwardItems(userId, fromBudget, toBudget = null, mode = 'configured') {
+  const effectiveMode = validateEnum(mode || 'configured', CARRY_FORWARD_MODES, 'mode');
+  const categories = await CategoryModel.findAllForUser(userId, null, true);
+  const categoryMap = new Map(categories.map((category) => [category._id.toString(), category]));
+  const targetByCategory = new Map(
+    (toBudget?.allocations || []).map((allocation) => [allocation.categoryId.toString(), allocation])
+  );
+  const range = budgetRange(fromBudget);
+  const applied = [];
+  const skipped = [];
+  let totalCarryForward = 0;
+
+  for (const allocation of fromBudget.allocations || []) {
+    const categoryId = allocation.categoryId.toString();
+    const category = categoryMap.get(categoryId);
+    const targetAllocation = toBudget ? targetByCategory.get(categoryId) : null;
+    const actualSpent = isFinancialBudget(fromBudget)
+      ? await TransactionModel.sumByCategoryForPeriod(
+          userId,
+          fromBudget._id.toString(),
+          range.start,
+          range.endExclusive,
+          categoryId
+        )
+      : await TransactionModel.sumByCategoryForMonth(userId, fromBudget.monthKey, categoryId);
+    const itemMode = effectiveMode === 'configured' ? allocation.rolloverMode || 'none' : effectiveMode;
+    const carryForwardAmount = calcRollover(allocation, actualSpent, itemMode);
+    const item = {
+      categoryId,
+      categoryName: category?.name || null,
+      categoryType: category?.type || null,
+      fromAllocationId: allocation._id?.toString?.() || null,
+      toAllocationId: targetAllocation?._id?.toString?.() || null,
+      mode: itemMode,
+      actualSpent: r(actualSpent),
+      carryForwardAmount: r(carryForwardAmount),
+      carryForwardAmountPaise: carryForwardAmount,
+    };
+
+    if (toBudget && !targetAllocation) {
+      skipped.push({ ...item, reason: 'Target budget has no allocation for this category' });
+      continue;
+    }
+
+    totalCarryForward += carryForwardAmount;
+    applied.push(item);
+  }
+
+  return {
+    mode: effectiveMode,
+    applied,
+    skipped,
+    totalCarryForward,
+  };
+}
+
+function serializeCarryForwardResult(result) {
+  return {
+    ...result,
+    totalCarryForward: r(result.totalCarryForward || 0),
+    applied: (result.applied || []).map(({ carryForwardAmountPaise, ...item }) => item),
+    skipped: (result.skipped || []).map(({ carryForwardAmountPaise, ...item }) => item),
+  };
+}
+
 export const BudgetService = {
   async getAll(userId) {
     const budgets = await BudgetModel.findAllForUser(userId);
@@ -134,11 +329,84 @@ export const BudgetService = {
     return serializeBudget(budget);
   },
 
+  async getActive(userId) {
+    return serializeBudget(await BudgetModel.findActiveFinancial(userId));
+  },
+
+  async activate(userId, id) {
+    const budget = await getOpenBudget(userId, id);
+    if (!isFinancialBudget(budget)) throw new AppError('Only financial-period budgets can be activated here', 400);
+    if (budget.status === 'active') return serializeBudget(budget);
+
+    await assertFinancialPeriodAvailable(userId, budget, 'active', id);
+    const activated = await BudgetModel.activate(id, userId);
+    if (!activated) throw new AppError('Budget could not be activated', 409);
+
+    await AuditService.log('budget', id, 'activate', budget, { status: 'active' }, userId);
+    invalidateUserScopedCache(userId);
+    return serializeBudget(activated);
+  },
+
+  async previewNextPeriod(userId, data = {}) {
+    const sourceBudgetId = data.fromBudgetId || data.sourceBudgetId;
+    let sourceBudget = null;
+    if (sourceBudgetId) {
+      validateObjectId(sourceBudgetId, 'sourceBudgetId');
+      sourceBudget = await BudgetModel.findByIdForUser(sourceBudgetId, userId);
+      if (!sourceBudget) throw new AppError('Source budget not found', 404);
+    } else {
+      sourceBudget = await BudgetModel.findActiveFinancial(userId);
+    }
+
+    const inferredStart = sourceBudget?.effectiveEndDate
+      ? addLocalDays(sourceBudget.effectiveEndDate, 1, sourceBudget.timezone || DEFAULT_FINANCIAL_TIMEZONE)
+      : null;
+    const startDate = validateLocalDate(data.periodStartDate || data.startDate || inferredStart, 'periodStartDate');
+    const endDate = validateLocalDate(
+      data.periodEndDate || data.endDate || defaultNextPeriodEnd(startDate),
+      'periodEndDate'
+    );
+    const periodFields = periodFieldsFromDates({
+      periodStartDate: startDate,
+      periodEndDate: endDate,
+      timezone: data.timezone || sourceBudget?.timezone || DEFAULT_FINANCIAL_TIMEZONE,
+    });
+    const previousBudget = sourceBudget?.status === 'closed'
+      ? sourceBudget
+      : await BudgetModel.findPreviousFinancial(userId, periodFields.periodStartUtc);
+    const carryForward = previousBudget
+      ? serializeCarryForwardResult(await carryForwardItems(userId, previousBudget, null, data.mode || 'configured'))
+      : serializeCarryForwardResult({ mode: data.mode || 'configured', applied: [], skipped: [], totalCarryForward: 0 });
+    const newAllocation = p(validatePositiveAmount(data.incomeAllocation || 0, 'incomeAllocation'));
+    const totalCarryForward = p(carryForward.totalCarryForward || 0);
+
+    return {
+      period: {
+        periodStartDate: periodFields.periodStartDate,
+        periodEndDate: periodFields.scheduledEndDate,
+        periodEndExclusiveDate: addLocalDays(periodFields.scheduledEndDate, 1, periodFields.timezone),
+        timezone: periodFields.timezone,
+      },
+      previousBudget: serializeBudgetReference(previousBudget),
+      newAllocation: r(newAllocation),
+      approvedCarryForward: carryForward.totalCarryForward,
+      finalAvailableBudget: r(newAllocation + totalCarryForward),
+      carryForward,
+    };
+  },
+
   async create(userId, data) {
-    requireFields(data, ['name', 'month', 'year']);
-    const { month, year } = validateMonthYear(data);
-    const existing = await BudgetModel.findForMonth(userId, month, year);
-    if (existing) throw new AppError('Budget already exists for this month', 409);
+    requireFields(data, ['name']);
+    const periodFields = createPeriodFields(data);
+    const { month, year } = periodFields;
+    const status = budgetStatusFrom(data);
+
+    if (periodFields.periodType === 'calendar') {
+      const existing = await BudgetModel.findForMonth(userId, month, year);
+      if (existing) throw new AppError('Budget already exists for this month', 409);
+    }
+
+    await assertFinancialPeriodAvailable(userId, periodFields, status);
 
     const allocations = [];
     for (const allocation of data.allocations || []) {
@@ -151,15 +419,18 @@ export const BudgetService = {
     const doc = {
       userId,
       name: sanitizeString(data.name, 150),
-      month,
-      year,
-      monthKey: formatMonthKey(month, year),
+      ...periodFields,
       incomeAllocation,
       allocations,
       notes: sanitizeString(data.notes || '', 1000) || null,
       thresholds: data.thresholds || null,
       overAllocated: totalAllocations > incomeAllocation,
-      status: 'active',
+      approvedCarryForwardTotal: moneyOrNull(data.approvedCarryForwardTotal, {
+        allowNegative: true,
+        label: 'approvedCarryForwardTotal',
+      }) ?? 0,
+      carryForwardSources: [],
+      status,
     };
 
     const budget = await BudgetModel.create(doc);
@@ -177,6 +448,16 @@ export const BudgetService = {
     if (data.incomeAllocation !== undefined) {
       update.incomeAllocation = p(validatePositiveAmount(data.incomeAllocation, 'incomeAllocation'));
       update.overAllocated = calcBudgetTotals(existing.allocations || []) > update.incomeAllocation;
+    }
+    if (hasCustomPeriod(data)) {
+      if (!isFinancialBudget(existing)) throw new AppError('Only financial-period budgets can update period dates', 400);
+      const periodFields = periodFieldsFromDates({
+        periodStartDate: data.periodStartDate || data.startDate || existing.periodStartDate,
+        periodEndDate: data.periodEndDate || data.endDate || existing.scheduledEndDate,
+        timezone: data.timezone || existing.timezone || DEFAULT_FINANCIAL_TIMEZONE,
+      });
+      await assertFinancialPeriodAvailable(userId, periodFields, existing.status, id);
+      Object.assign(update, periodFields);
     }
     if (data.thresholds !== undefined) update.thresholds = data.thresholds || null;
 
@@ -247,13 +528,24 @@ export const BudgetService = {
     if (!budget) throw new AppError('Budget not found', 404);
 
     const allocationCategoryIds = (budget.allocations || []).map((allocation) => allocation.categoryId?.toString());
+    const range = budgetRange(budget);
     const [categories, actualRows] = await Promise.all([
       CategoryModel.findByIdsForUser(userId, allocationCategoryIds, true),
-      TransactionModel.sumByCategoriesForMonth(userId, budget.monthKey, allocationCategoryIds),
+      isFinancialBudget(budget)
+        ? TransactionModel.sumByCategoriesForPeriod(
+            userId,
+            budget._id.toString(),
+            range.start,
+            range.endExclusive,
+            allocationCategoryIds
+          )
+        : TransactionModel.sumByCategoriesForMonth(userId, budget.monthKey, allocationCategoryIds),
     ]);
     const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
     const actualByCategory = new Map(actualRows.map((row) => [row._id?.toString(), row.total || 0]));
     const rows = [];
+    let totalBasePlanned = 0;
+    let totalCarryForward = 0;
     let totalPlanned = 0;
     let totalActual = 0;
 
@@ -262,6 +554,8 @@ export const BudgetService = {
       const actualSpent = actualByCategory.get(categoryId) || 0;
       const result = calcBudgetAllocation(allocation, actualSpent, allocation.rolledOverAmount || 0);
       const nextRollover = calcRollover(allocation, actualSpent, allocation.rolloverMode);
+      totalBasePlanned += allocation.plannedAmount || 0;
+      totalCarryForward += allocation.rolledOverAmount || 0;
       totalPlanned += result.planned;
       totalActual += actualSpent;
       rows.push({
@@ -270,6 +564,8 @@ export const BudgetService = {
         categoryName: categoryMap.get(categoryId)?.name || null,
         categoryType: categoryMap.get(categoryId)?.type || null,
         plannedAmount: r(result.planned),
+        basePlannedAmount: r(allocation.plannedAmount || 0),
+        appliedCarryForward: r(allocation.rolledOverAmount || 0),
         actualSpent: r(actualSpent),
         remaining: r(result.remaining),
         utilization: result.utilization,
@@ -283,6 +579,9 @@ export const BudgetService = {
       budget: serializeBudget(budget),
       totals: {
         planned: r(totalPlanned),
+        basePlanned: r(totalBasePlanned),
+        approvedCarryForward: r(totalCarryForward),
+        availableBudget: r(totalPlanned),
         actualSpent: r(totalActual),
         remaining: r(totalPlanned - totalActual),
         utilization: percentage(totalActual, totalPlanned),
@@ -357,96 +656,141 @@ export const BudgetService = {
     return result;
   },
 
+  async previewCarryForward(userId, id, data = {}) {
+    validateObjectId(id, 'source budget ID');
+    const sourceBudget = await BudgetModel.findByIdForUser(id, userId);
+    if (!sourceBudget) throw new AppError('Source budget not found', 404);
+
+    let targetBudget = null;
+    const targetBudgetId = targetBudgetIdFrom(data);
+    if (targetBudgetId) {
+      targetBudget = await BudgetModel.findByIdForUser(targetBudgetId, userId);
+      if (!targetBudget) throw new AppError('Target budget not found', 404);
+    } else if (data.toMonth || data.toYear) {
+      const to = validateMonthYear({ month: data.toMonth, year: data.toYear });
+      targetBudget = await BudgetModel.findForMonth(userId, to.month, to.year);
+      if (!targetBudget) throw new AppError('Target budget not found', 404);
+    }
+
+    const carryForward = await carryForwardItems(userId, sourceBudget, targetBudget, data.mode || 'configured');
+    return {
+      from: { budget: serializeBudgetReference(sourceBudget) },
+      to: { budget: serializeBudgetReference(targetBudget) },
+      appliedCount: carryForward.applied.length,
+      skippedCount: carryForward.skipped.length,
+      ...serializeCarryForwardResult(carryForward),
+    };
+  },
+
   async carryForward(userId, data = {}) {
-    const from = monthYearFrom(data, { prefix: 'from' });
-    const to = targetMonthYearFrom(data, from);
+    const sourceBudgetId = data.fromBudgetId || data.sourceBudgetId;
+    const targetBudgetId = targetBudgetIdFrom(data);
     const mode = validateEnum(data.mode || 'configured', CARRY_FORWARD_MODES, 'mode');
     const dryRun = isTrue(data.dryRun);
 
-    if (from.month === to.month && from.year === to.year) {
-      throw new AppError('Source and target month must be different', 400);
+    let from = null;
+    let to = null;
+    let fromBudget = null;
+    let toBudget = null;
+
+    if (sourceBudgetId) {
+      validateObjectId(sourceBudgetId, 'sourceBudgetId');
+      fromBudget = await BudgetModel.findByIdForUser(sourceBudgetId, userId);
+    } else {
+      from = monthYearFrom(data, { prefix: 'from' });
+      fromBudget = await BudgetModel.findForMonth(userId, from.month, from.year);
     }
 
-    const [fromBudget, toBudget] = await Promise.all([
-      BudgetModel.findForMonth(userId, from.month, from.year),
-      BudgetModel.findForMonth(userId, to.month, to.year),
-    ]);
+    if (targetBudgetId) {
+      toBudget = await BudgetModel.findByIdForUser(targetBudgetId, userId);
+    } else {
+      if (!from) from = { month: fromBudget?.month, year: fromBudget?.year };
+      to = targetMonthYearFrom(data, from);
+      toBudget = await BudgetModel.findForMonth(userId, to.month, to.year);
+    }
 
     if (!fromBudget) throw new AppError('Source budget not found', 404);
     if (!toBudget) throw new AppError('Target budget not found', 404);
+    if (fromBudget._id.toString() === toBudget._id.toString()) throw new AppError('Source and target budget must be different', 400);
+    if (isFinancialBudget(fromBudget) && fromBudget.status !== 'closed' && !dryRun) {
+      throw new AppError('Close the source financial period before applying carry-forward', 409);
+    }
     if (toBudget.status === 'closed') throw new AppError('Target budget is closed and cannot receive rollover', 409);
 
-    const categories = await CategoryModel.findAllForUser(userId, null, true);
-    const categoryMap = new Map(categories.map((category) => [category._id.toString(), category]));
-    const targetByCategory = new Map(
-      (toBudget.allocations || []).map((allocation) => [allocation.categoryId.toString(), allocation])
-    );
-
-    const applied = [];
-    const skipped = [];
-    let totalCarryForward = 0;
-
-    for (const allocation of fromBudget.allocations || []) {
-      const categoryId = allocation.categoryId.toString();
-      const category = categoryMap.get(categoryId);
-      const targetAllocation = targetByCategory.get(categoryId);
-      const actualSpent = await TransactionModel.sumByCategoryForMonth(userId, fromBudget.monthKey, categoryId);
-      const effectiveMode = mode === 'configured' ? allocation.rolloverMode || 'none' : mode;
-      const carryForwardAmount = calcRollover(allocation, actualSpent, effectiveMode);
-      const item = {
-        categoryId,
-        categoryName: category?.name || null,
-        categoryType: category?.type || null,
-        fromAllocationId: allocation._id?.toString?.() || null,
-        toAllocationId: targetAllocation?._id?.toString?.() || null,
-        mode: effectiveMode,
-        actualSpent: r(actualSpent),
-        carryForwardAmount: r(carryForwardAmount),
-      };
-
-      if (!targetAllocation) {
-        skipped.push({ ...item, reason: 'Target budget has no allocation for this category' });
-        continue;
-      }
-
-      totalCarryForward += carryForwardAmount;
-      applied.push(item);
-
-      if (!dryRun) {
-        await BudgetModel.updateAllocationByCategory(toBudget._id.toString(), userId, categoryId, {
-          rolledOverAmount: carryForwardAmount,
-        });
-      }
+    if (!dryRun) {
+      const existingApplication = await CarryForwardApplicationModel.findOne({
+        userId,
+        sourceBudgetId: new ObjectId(fromBudget._id),
+        targetBudgetId: new ObjectId(toBudget._id),
+      });
+      if (existingApplication) throw new AppError('Carry-forward from this source budget was already applied', 409);
     }
+
+    const carryForward = await carryForwardItems(userId, fromBudget, toBudget, mode);
 
     const updatedTargetBudget = dryRun
       ? toBudget
-      : await BudgetModel.findByIdForUser(toBudget._id.toString(), userId);
+      : await (async () => {
+          const sources = [];
+          for (const item of carryForward.applied) {
+            await CarryForwardApplicationModel.createApplication(userId, {
+              sourceBudgetId: fromBudget._id.toString(),
+              targetBudgetId: toBudget._id.toString(),
+              sourceAllocationId: item.fromAllocationId,
+              targetAllocationId: item.toAllocationId,
+              categoryId: item.categoryId,
+              amount: item.carryForwardAmountPaise,
+              mode: item.mode,
+              actualSpent: p(item.actualSpent || 0),
+            });
+            await BudgetModel.updateAllocationByCategory(toBudget._id.toString(), userId, item.categoryId, {
+              rolledOverAmount: item.carryForwardAmountPaise,
+            });
+            sources.push({
+              sourceBudgetId: fromBudget._id,
+              targetBudgetId: toBudget._id,
+              sourceAllocationId: new ObjectId(item.fromAllocationId),
+              targetAllocationId: new ObjectId(item.toAllocationId),
+              categoryId: new ObjectId(item.categoryId),
+              amount: item.carryForwardAmountPaise,
+              mode: item.mode,
+            });
+          }
+          await BudgetModel.updateById(
+            toBudget._id.toString(),
+            {
+              approvedCarryForwardTotal: carryForward.totalCarryForward,
+              carryForwardSources: sources,
+            },
+            { userId }
+          );
+          return BudgetModel.findByIdForUser(toBudget._id.toString(), userId);
+        })();
 
     const result = {
       dryRun,
       mode,
       from: {
-        ...from,
-        monthKey: formatMonthKey(from.month, from.year),
+        month: fromBudget.month,
+        year: fromBudget.year,
+        monthKey: fromBudget.monthKey,
         budget: serializeBudgetReference(fromBudget),
       },
       to: {
-        ...to,
-        monthKey: formatMonthKey(to.month, to.year),
+        month: toBudget.month,
+        year: toBudget.year,
+        monthKey: toBudget.monthKey,
         budget: serializeBudgetReference(updatedTargetBudget),
       },
-      appliedCount: applied.length,
-      skippedCount: skipped.length,
-      totalCarryForward: r(totalCarryForward),
-      applied,
-      skipped,
+      appliedCount: carryForward.applied.length,
+      skippedCount: carryForward.skipped.length,
+      ...serializeCarryForwardResult(carryForward),
     };
 
     if (!dryRun) {
       await AuditService.log(
         'budgetRollover',
-        `${formatMonthKey(from.month, from.year)}:${formatMonthKey(to.month, to.year)}`,
+        `${fromBudget._id.toString()}:${toBudget._id.toString()}`,
         'apply',
         null,
         result,
@@ -458,10 +802,50 @@ export const BudgetService = {
     return result;
   },
 
-  async close(userId, id) {
+  async close(userId, id, data = {}) {
     const budget = await getOpenBudget(userId, id);
+    if (budget.status !== 'active') throw new AppError('Only active budgets can be closed', 409);
+
+    const timezone = budget.timezone || DEFAULT_FINANCIAL_TIMEZONE;
+    const todayLocal = formatLocalDate(new Date(), timezone);
+    const scheduledEndDate = budget.scheduledEndDate || budget.effectiveEndDate || todayLocal;
+    const requestedCloseDate = data.closeDate
+      ? validateLocalDate(data.closeDate, 'closeDate')
+      : todayLocal > scheduledEndDate
+        ? scheduledEndDate
+        : todayLocal;
+    if (budget.periodStartDate && requestedCloseDate < budget.periodStartDate) {
+      throw new AppError('closeDate cannot be before the period start date', 400);
+    }
+    if (scheduledEndDate && requestedCloseDate > scheduledEndDate) {
+      throw new AppError('closeDate cannot be after the scheduled period end date', 400);
+    }
+
+    const effectiveEndExclusiveDate = addLocalDays(requestedCloseDate, 1, timezone);
+    const closed = await BudgetModel.close(id, userId, {
+      effectiveEndDate: requestedCloseDate,
+      effectiveEndExclusiveUtc: localDateToUtcStart(effectiveEndExclusiveDate, timezone),
+      closedEffectiveDate: requestedCloseDate,
+      closeReason: sanitizeString(data.reason || '', 500) || null,
+    });
+    if (!closed) throw new AppError('Budget could not be closed', 409);
+
     const performance = await this.getPerformance(userId, id);
-    const closed = await BudgetModel.close(id, userId);
+    const carryForward = serializeCarryForwardResult(await carryForwardItems(userId, closed, null, data.mode || 'configured'));
+    const periodSnapshot = await PeriodSnapshotModel.upsertForBudget(userId, id, {
+      periodStartDate: closed.periodStartDate || null,
+      scheduledEndDate: closed.scheduledEndDate || null,
+      effectiveEndDate: closed.effectiveEndDate || null,
+      periodStartUtc: closed.periodStartUtc || null,
+      effectiveEndExclusiveUtc: closed.effectiveEndExclusiveUtc || null,
+      timezone,
+      summary: performance.totals,
+      allocations: performance.allocations,
+      carryForwardSummary: carryForward,
+      status: 'closed',
+      closedAt: new Date(),
+      closedEffectiveDate: requestedCloseDate,
+    });
     await MonthlySnapshotModel.upsertForMonth(userId, budget.month, budget.year, {
       budgetId: budget._id,
       summary: performance.totals,
@@ -469,9 +853,14 @@ export const BudgetService = {
       status: 'closed',
       closedAt: new Date(),
     });
-    await AuditService.log('budget', id, 'close', budget, performance.totals, userId);
+    await BudgetModel.updateById(id, { closingSnapshotId: periodSnapshot._id }, { userId });
+    await AuditService.log('budget', id, 'close', budget, { summary: performance.totals, carryForward }, userId);
     invalidateUserScopedCache(userId);
-    return serializeBudget(closed);
+    return {
+      budget: serializeBudget({ ...closed, closingSnapshotId: periodSnapshot._id }),
+      snapshot: periodSnapshot,
+      carryForward,
+    };
   },
 
   async forecast(userId, id) {

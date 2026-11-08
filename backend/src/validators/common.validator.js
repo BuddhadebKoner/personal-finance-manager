@@ -39,6 +39,22 @@ export function validateDate(value, label = 'date') {
   return new Date(value);
 }
 
+export function validateLocalDate(value, label = 'date') {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new AppError(`${label} must be YYYY-MM-DD`, 400);
+  }
+  const [year, month, day] = value.split('-').map(Number);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
+  return value;
+}
+
 export function validateOptionalDate(value, label = 'date') {
   if (!value) return null;
   return validateDate(value, label);

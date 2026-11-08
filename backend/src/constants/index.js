@@ -46,7 +46,7 @@ export const RECURRING_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'];
 
 export const ROLLOVER_MODES = ['none', 'positive', 'full'];
 
-export const BUDGET_STATUSES = ['active', 'closed'];
+export const BUDGET_STATUSES = ['draft', 'active', 'closed'];
 
 export const RECORD_STATUSES = ['active', 'archived'];
 

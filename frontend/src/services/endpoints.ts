@@ -9,6 +9,12 @@ export const apiEndpoints = {
     login: "/auth/login",
     logout: "/auth/logout",
     me: "/auth/me",
+    passkeys: "/auth/passkeys",
+    passkeyRegistrationOptions: "/auth/passkeys/register/options",
+    passkeyRegistrationVerify: "/auth/passkeys/register/verify",
+    passkeyAuthenticationOptions: "/auth/passkeys/authenticate/options",
+    passkeyAuthenticationVerify: "/auth/passkeys/authenticate/verify",
+    passkey: (id: string) => `${byId("/auth/passkeys", id)}`,
   },
   dashboard: {
     overview: "/dashboard/overview",
@@ -17,7 +23,9 @@ export const apiEndpoints = {
     incomeExpense: "/dashboard/income-expense",
     categoryBreakdown: "/dashboard/category-breakdown",
     netWorth: "/dashboard/net-worth",
+    financialPeriod: "/dashboard/financial-period",
     financialHealth: "/dashboard/financial-health",
+    protectedSummary: "/dashboard/protected-summary",
   },
   calendar: {
     month: "/calendar/month",
@@ -41,14 +49,19 @@ export const apiEndpoints = {
   },
   budgets: {
     list: "/budgets",
+    active: "/budgets/active",
+    nextPreview: "/budgets/next/preview",
     resetMonth: "/budgets/reset-month",
     carryForward: "/budgets/carry-forward",
     detail: (id: string) => byId("/budgets", id),
     performance: (id: string) => `${byId("/budgets", id)}/performance`,
+    carryForwardPreview: (id: string) => `${byId("/budgets", id)}/carry-forward/preview`,
+    carryForwardApply: (id: string) => `${byId("/budgets", id)}/carry-forward/apply`,
     allocations: (id: string) => `${byId("/budgets", id)}/allocations`,
     allocation: (id: string, allocationId: string) =>
       `${byId("/budgets", id)}/allocations/${encodeURIComponent(allocationId)}`,
     close: (id: string) => `${byId("/budgets", id)}/close`,
+    activate: (id: string) => `${byId("/budgets", id)}/activate`,
     forecast: (id: string) => `${byId("/budgets", id)}/forecast`,
   },
   budgetTemplates: {

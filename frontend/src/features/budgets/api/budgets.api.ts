@@ -40,6 +40,16 @@ export interface RemoveBudgetAllocationVariables {
   allocationId: string;
 }
 
+export interface CloseBudgetVariables {
+  id: string;
+  data?: UnknownRecord;
+}
+
+export interface CarryForwardFromSourceVariables {
+  id: string;
+  data: CarryForwardBudgetPayload;
+}
+
 export const budgetsApi = {
   list({ params, signal }: ListRequest = {}): Promise<Budget[]> {
     return apiRequest({
@@ -49,9 +59,28 @@ export const budgetsApi = {
     });
   },
 
+  active({ signal }: { signal?: AbortSignal } = {}): Promise<Budget | null> {
+    return apiRequest({
+      path: apiEndpoints.budgets.active,
+      signal,
+    });
+  },
+
   detail({ id, signal }: DetailRequest): Promise<Budget> {
     return apiRequest({
       path: apiEndpoints.budgets.detail(id),
+      signal,
+    });
+  },
+
+  carryForwardPreview({
+    id,
+    params,
+    signal,
+  }: DetailRequest & { params?: QueryParams }): Promise<UnknownRecord> {
+    return apiRequest({
+      path: apiEndpoints.budgets.carryForwardPreview(id),
+      params,
       signal,
     });
   },
@@ -88,6 +117,14 @@ export const budgetsApi = {
     });
   },
 
+  nextPreview(data: UnknownRecord): Promise<UnknownRecord> {
+    return apiRequest({
+      path: apiEndpoints.budgets.nextPreview,
+      method: "POST",
+      body: data,
+    });
+  },
+
   resetMonth(data: ResetBudgetMonthPayload): Promise<BudgetMaintenanceResult> {
     return apiRequest({
       path: apiEndpoints.budgets.resetMonth,
@@ -99,6 +136,17 @@ export const budgetsApi = {
   carryForward(data: CarryForwardBudgetPayload): Promise<BudgetMaintenanceResult> {
     return apiRequest({
       path: apiEndpoints.budgets.carryForward,
+      method: "POST",
+      body: data,
+    });
+  },
+
+  carryForwardFromSource({
+    id,
+    data,
+  }: CarryForwardFromSourceVariables): Promise<BudgetMaintenanceResult> {
+    return apiRequest({
+      path: apiEndpoints.budgets.carryForwardApply(id),
       method: "POST",
       body: data,
     });
@@ -148,10 +196,20 @@ export const budgetsApi = {
     });
   },
 
-  close(id: string): Promise<Budget> {
+  activate(id: string): Promise<Budget> {
+    return apiRequest({
+      path: apiEndpoints.budgets.activate(id),
+      method: "POST",
+    });
+  },
+
+  close(input: string | CloseBudgetVariables): Promise<Budget | UnknownRecord> {
+    const id = typeof input === "string" ? input : input.id;
+    const data = typeof input === "string" ? undefined : input.data;
     return apiRequest({
       path: apiEndpoints.budgets.close(id),
       method: "POST",
+      body: data,
     });
   },
 };

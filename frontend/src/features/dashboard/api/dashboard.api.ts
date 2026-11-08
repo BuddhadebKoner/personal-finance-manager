@@ -40,6 +40,19 @@ export const dashboardApi = {
     return requestDashboard(apiEndpoints.dashboard.netWorth, request);
   },
 
+  financialPeriod(request?: DashboardRequest) {
+    return requestDashboard(apiEndpoints.dashboard.financialPeriod, request);
+  },
+
+  protectedSummary(stepUpToken: string, request?: DashboardRequest) {
+    return apiRequest<DashboardData>({
+      path: apiEndpoints.dashboard.protectedSummary,
+      params: request?.params,
+      signal: request?.signal,
+      headers: { "X-Step-Up-Token": stepUpToken },
+    });
+  },
+
   financialHealth(request?: DashboardRequest) {
     return requestDashboard(apiEndpoints.dashboard.financialHealth, request);
   },

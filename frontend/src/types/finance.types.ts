@@ -3,7 +3,7 @@ import type { UnknownRecord } from "./api.types";
 export type EntityId = string;
 
 export type RecordStatus = "active" | "archived" | "deleted" | string;
-export type BudgetStatus = "active" | "closed" | string;
+export type BudgetStatus = "draft" | "active" | "closed" | string;
 export type GoalStatus = "active" | "completed" | "paused" | "cancelled" | string;
 
 export type CategoryType =
@@ -91,6 +91,8 @@ export interface Transaction extends BaseEntity {
   description?: string;
   notes?: string;
   budgetMonth?: string;
+  calendarMonthKey?: string;
+  financialPeriodId?: EntityId | null;
 }
 
 export interface BudgetAllocation extends UnknownRecord {
@@ -104,6 +106,12 @@ export interface BudgetAllocation extends UnknownRecord {
 export interface Budget extends BaseEntity {
   month: number;
   year: number;
+  periodType?: "calendar" | "financial" | string;
+  periodStartDate?: string;
+  scheduledEndDate?: string;
+  effectiveEndDate?: string;
+  timezone?: string;
+  approvedCarryForwardTotal?: number;
   status?: BudgetStatus;
   allocations?: BudgetAllocation[];
   totalPlanned?: number;
@@ -201,10 +209,14 @@ export interface ResetBudgetMonthPayload extends UnknownRecord {
   reopenBudget?: boolean;
 }
 export interface CarryForwardBudgetPayload extends UnknownRecord {
-  fromMonth: number;
-  fromYear: number;
+  fromMonth?: number;
+  fromYear?: number;
+  sourceBudgetId?: EntityId;
+  fromBudgetId?: EntityId;
   toMonth?: number;
   toYear?: number;
+  targetBudgetId?: EntityId;
+  toBudgetId?: EntityId;
   mode?: BudgetCarryForwardMode;
   dryRun?: boolean;
 }

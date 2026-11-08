@@ -11,6 +11,8 @@ import { validateMonthYear } from '../validators/common.validator.js';
 import { calcNetWorth } from './calculation.service.js';
 import { cache } from '../utils/cache.utils.js';
 import { CACHE_KEYS } from '../constants/index.js';
+import { DEFAULT_FINANCIAL_TIMEZONE, formatLocalDate } from '../utils/date.utils.js';
+import { validateObjectId } from '../validators/common.validator.js';
 
 function periodFromQuery(query = {}) {
   if (query.month || query.year) return validateMonthYear(query);
@@ -19,6 +21,27 @@ function periodFromQuery(query = {}) {
 
 function totalFrom(rows = [], key) {
   return rows.find((row) => row._id === key)?.total || 0;
+}
+
+function daysRemaining(endDate, timezone = DEFAULT_FINANCIAL_TIMEZONE) {
+  if (!endDate) return null;
+  const today = formatLocalDate(new Date(), timezone);
+  const [todayYear, todayMonth, todayDay] = today.split('-').map(Number);
+  const [endYear, endMonth, endDay] = endDate.split('-').map(Number);
+  const todayUtc = Date.UTC(todayYear, todayMonth - 1, todayDay);
+  const endUtc = Date.UTC(endYear, endMonth - 1, endDay);
+  return Math.max(0, Math.floor((endUtc - todayUtc) / 86400000) + 1);
+}
+
+function budgetRange(budget) {
+  if (budget.periodStartUtc && budget.effectiveEndExclusiveUtc) {
+    return {
+      start: new Date(budget.periodStartUtc),
+      endExclusive: new Date(budget.effectiveEndExclusiveUtc),
+    };
+  }
+  const { start, end } = getMonthBoundaries(budget.month, budget.year);
+  return { start, endExclusive: new Date(end.getTime() + 1) };
 }
 
 async function categoryRows(userId, rows = []) {
@@ -72,9 +95,9 @@ function financialHealthFromOverview(overview) {
 }
 
 export const DashboardService = {
-  async overview(userId, query = {}) {
+  async overview(userId, query = {}, includeSensitive = false) {
     const { month, year } = periodFromQuery(query);
-    const cacheKey = CACHE_KEYS.DASHBOARD(userId, month, year);
+    const cacheKey = `${CACHE_KEYS.DASHBOARD(userId, month, year)}:${includeSensitive ? 'sensitive' : 'public'}`;
     const cached = cache.get(cacheKey);
     if (cached) return cached;
 
@@ -113,7 +136,6 @@ export const DashboardService = {
         ? {
             allocated: budgetPerformance.totals.planned,
             spent: budgetPerformance.totals.actualSpent,
-            remaining: budgetPerformance.totals.remaining,
             utilization: budgetPerformance.totals.utilization,
             unallocated: budgetPerformance.totals.unallocated,
             overAllocated: budgetPerformance.totals.overAllocated,
@@ -129,6 +151,10 @@ export const DashboardService = {
         payments: r(debtPayments),
         totalOutstanding: r((loanOutstanding.totalPrincipal || 0) + (loanOutstanding.totalUnpaidInterest || 0)),
       },
+      netWorth: {
+        totalAssets: r(netWorth.totalAssets),
+        totalLiabilities: r(netWorth.totalLiabilities),
+      },
       cashFlow: {
         openingBalance: 0,
         inflow: r(receivedIncome),
@@ -136,13 +162,19 @@ export const DashboardService = {
         closingBalance: r(receivedIncome - outflow),
         accountCashBalance: r(cashBalance),
       },
-      netWorth: {
+      recentTransactions: recentTransactions.map((t) => ({ ...t, amount: r(t.amount || 0) })),
+    };
+
+    if (includeSensitive) {
+      overview.budget = overview.budget
+        ? { ...overview.budget, remaining: budgetPerformance.totals.remaining }
+        : null;
+      overview.netWorth = {
         totalAssets: r(netWorth.totalAssets),
         totalLiabilities: r(netWorth.totalLiabilities),
         netWorth: r(netWorth.netWorth),
-      },
-      recentTransactions: recentTransactions.map((t) => ({ ...t, amount: r(t.amount || 0) })),
-    };
+      };
+    }
 
     cache.set(cacheKey, overview);
     return overview;
@@ -205,6 +237,72 @@ export const DashboardService = {
     };
   },
 
+  async financialPeriod(userId, query = {}) {
+    let budget = null;
+    if (query.budgetId) {
+      validateObjectId(query.budgetId, 'budgetId');
+      budget = await BudgetModel.findByIdForUser(query.budgetId, userId);
+    } else {
+      budget = await BudgetModel.findActiveFinancial(userId);
+    }
+    if (!budget) {
+      return {
+        budget: null,
+        period: null,
+        stats: null,
+        categories: [],
+      };
+    }
+
+    const { start, endExclusive } = budgetRange(budget);
+    const [transactionSummary, budgetPerformance] = await Promise.all([
+      TransactionModel.financialPeriodSummary(userId, budget._id.toString(), start, endExclusive),
+      BudgetService.getPerformance(userId, budget._id.toString()),
+    ]);
+
+    const totals = transactionSummary.totalsByType;
+    const income = totalFrom(totals, 'income');
+    const expectedIncome = totalFrom(transactionSummary.incomeByStatus, 'expected');
+    const receivedIncome = income - expectedIncome;
+    const expenses = totalFrom(totals, 'expense');
+    const savings = totalFrom(totals, 'savings');
+    const investmentContributions = totalFrom(totals, 'investment');
+    const debtPayments = totalFrom(totals, 'loan-payment');
+    const outflow = expenses + savings + investmentContributions + debtPayments;
+    const availableBudget = budgetPerformance.totals.availableBudget || budgetPerformance.totals.planned || 0;
+    const actualSpent = budgetPerformance.totals.actualSpent || 0;
+
+    return {
+      budget: {
+        _id: budget._id.toString(),
+        name: budget.name,
+        status: budget.status,
+        periodType: budget.periodType || 'calendar',
+      },
+      period: {
+        periodStartDate: budget.periodStartDate || null,
+        scheduledEndDate: budget.scheduledEndDate || null,
+        effectiveEndDate: budget.effectiveEndDate || null,
+        timezone: budget.timezone || DEFAULT_FINANCIAL_TIMEZONE,
+        daysRemaining: daysRemaining(budget.effectiveEndDate, budget.timezone || DEFAULT_FINANCIAL_TIMEZONE),
+      },
+      stats: {
+        totalAllocatedBudget: budgetPerformance.totals.basePlanned,
+        totalIncomeReceived: r(receivedIncome),
+        totalExpectedIncome: r(expectedIncome),
+        totalExpenses: r(expenses),
+        totalOutflow: r(outflow),
+        totalRemainingBudget: budgetPerformance.totals.remaining,
+        totalOverspending: Math.max(0, actualSpent - availableBudget),
+        positiveCarryForward: Math.max(0, budgetPerformance.totals.approvedCarryForward || 0),
+        negativeCarryForward: Math.min(0, budgetPerformance.totals.approvedCarryForward || 0),
+        availableBudget,
+        budgetUtilization: budgetPerformance.totals.utilization,
+      },
+      categories: budgetPerformance.allocations,
+    };
+  },
+
   async financialHealth(userId, query = {}) {
     const { month, year } = periodFromQuery(query);
     const overviewCacheKey = CACHE_KEYS.DASHBOARD(userId, month, year);
@@ -244,10 +342,19 @@ export const DashboardService = {
           }
         : null,
       savingsRate: percentage(savings, receivedIncome),
-      netWorth: r(netWorth.netWorth),
+
     });
 
     cache.set(healthCacheKey, health);
     return health;
+  },
+
+  async protectedSummary(userId, query = {}) {
+    const overview = await this.overview(userId, query, true);
+    return {
+      period: overview.period,
+      budget: overview.budget ? { remaining: overview.budget.remaining } : null,
+      netWorth: overview.netWorth,
+    };
   },
 };

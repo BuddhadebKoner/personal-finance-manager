@@ -1,3 +1,94 @@
+export const DEFAULT_FINANCIAL_TIMEZONE = 'Asia/Kolkata';
+const TIMEZONE_OFFSETS = {
+  UTC: 0,
+  [DEFAULT_FINANCIAL_TIMEZONE]: 330,
+};
+
+function timezoneOffsetMinutes(timezone = DEFAULT_FINANCIAL_TIMEZONE) {
+  return TIMEZONE_OFFSETS[timezone] ?? TIMEZONE_OFFSETS[DEFAULT_FINANCIAL_TIMEZONE];
+}
+
+function parseLocalDateParts(value, label = 'date') {
+  if (value instanceof Date) {
+    return {
+      year: value.getUTCFullYear(),
+      month: value.getUTCMonth() + 1,
+      day: value.getUTCDate(),
+    };
+  }
+
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error(`Invalid ${label}`);
+  }
+
+  const [year, month, day] = value.split('-').map(Number);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    throw new Error(`Invalid ${label}`);
+  }
+
+  return { year, month, day };
+}
+
+export function formatLocalDate(value, timezone = DEFAULT_FINANCIAL_TIMEZONE) {
+  const offsetMs = timezoneOffsetMinutes(timezone) * 60 * 1000;
+  return new Date(new Date(value).getTime() + offsetMs).toISOString().slice(0, 10);
+}
+
+export function addLocalDays(value, days, timezone = DEFAULT_FINANCIAL_TIMEZONE) {
+  const { year, month, day } = parseLocalDateParts(value);
+  const shiftedUtcMidnight = new Date(Date.UTC(year, month - 1, day + days));
+  return formatLocalDate(shiftedUtcMidnight, 'UTC');
+}
+
+export function addLocalMonths(value, months) {
+  const { year, month, day } = parseLocalDateParts(value);
+  const targetIndex = month - 1 + months;
+  const targetYear = year + Math.floor(targetIndex / 12);
+  const targetMonth = ((targetIndex % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, lastDay);
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function localDateToUtcStart(value, timezone = DEFAULT_FINANCIAL_TIMEZONE) {
+  const { year, month, day } = parseLocalDateParts(value);
+  const offsetMs = timezoneOffsetMinutes(timezone) * 60 * 1000;
+  return new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0) - offsetMs);
+}
+
+export function getFinancialPeriodBoundaries(startDate, endDate, timezone = DEFAULT_FINANCIAL_TIMEZONE) {
+  const periodStartDate = formatLocalDate(localDateToUtcStart(startDate, timezone), timezone);
+  const scheduledEndDate = formatLocalDate(localDateToUtcStart(endDate, timezone), timezone);
+  if (scheduledEndDate < periodStartDate) throw new Error('Period end date must be after start date');
+
+  const endExclusiveDate = addLocalDays(scheduledEndDate, 1, timezone);
+  return {
+    timezone,
+    periodStartDate,
+    scheduledEndDate,
+    effectiveEndDate: scheduledEndDate,
+    periodStartUtc: localDateToUtcStart(periodStartDate, timezone),
+    scheduledEndExclusiveUtc: localDateToUtcStart(endExclusiveDate, timezone),
+    effectiveEndExclusiveUtc: localDateToUtcStart(endExclusiveDate, timezone),
+  };
+}
+
+export function getMonthLocalPeriod(month, year, timezone = DEFAULT_FINANCIAL_TIMEZONE) {
+  const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const endDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  return getFinancialPeriodBoundaries(startDate, endDate, timezone);
+}
+
+export function getDateRangeMatch(start, endExclusive) {
+  return { $gte: start, $lt: endExclusive };
+}
+
 export function getMonthBoundaries(month, year) {
   // month is 1-based
   const start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));

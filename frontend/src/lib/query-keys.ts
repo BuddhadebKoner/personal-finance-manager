@@ -23,6 +23,8 @@ export const queryKeys = {
     categoryBreakdown: (value?: QueryParams) =>
       ["dashboard", "category-breakdown", params(value)] as const,
     netWorth: (value?: QueryParams) => ["dashboard", "net-worth", params(value)] as const,
+    financialPeriod: (value?: QueryParams) =>
+      ["dashboard", "financial-period", params(value)] as const,
     financialHealth: (value?: QueryParams) =>
       ["dashboard", "financial-health", params(value)] as const,
   },
@@ -57,9 +59,13 @@ export const queryKeys = {
     all: ["budgets"] as const,
     lists: () => ["budgets", "list"] as const,
     list: (value?: QueryParams) => ["budgets", "list", params(value)] as const,
+    active: () => ["budgets", "active"] as const,
     detail: (id: string) => ["budgets", "detail", id] as const,
     performance: (id: string, value?: QueryParams) =>
       ["budgets", "performance", id, params(value)] as const,
+    carryForwardPreview: (id: string, value?: QueryParams) =>
+      ["budgets", "carry-forward-preview", id, params(value)] as const,
+    nextPreview: (value?: QueryParams) => ["budgets", "next-preview", params(value)] as const,
     allocations: (id: string) => ["budgets", "allocations", id] as const,
     forecast: (id: string, value?: QueryParams) =>
       ["budgets", "forecast", id, params(value)] as const,

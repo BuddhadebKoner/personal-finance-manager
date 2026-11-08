@@ -20,6 +20,13 @@ export function useBudgets(params?: QueryParams) {
   });
 }
 
+export function useActiveBudget() {
+  return useQuery({
+    queryKey: queryKeys.budgets.active(),
+    queryFn: ({ signal }) => budgetsApi.active({ signal }),
+  });
+}
+
 export function useBudget(id?: string) {
   return useQuery({
     queryKey: queryKeys.budgets.detail(id ?? ""),
@@ -45,6 +52,15 @@ export function useBudgetForecast(id?: string, params?: QueryParams) {
   });
 }
 
+export function useBudgetCarryForwardPreview(id?: string, params?: QueryParams) {
+  return useQuery({
+    queryKey: queryKeys.budgets.carryForwardPreview(id ?? "", params),
+    queryFn: ({ signal }) =>
+      budgetsApi.carryForwardPreview({ id: id as string, params, signal }),
+    enabled: Boolean(id),
+  });
+}
+
 export function useCreateBudget() {
   const queryClient = useQueryClient();
 
@@ -54,6 +70,13 @@ export function useCreateBudget() {
     onSuccess() {
       void invalidateBudgetDependents(queryClient);
     },
+  });
+}
+
+export function usePreviewNextBudgetPeriod() {
+  return useMutation({
+    mutationFn: budgetsApi.nextPreview,
+    meta: { successMessage: "Next budget preview loaded." },
   });
 }
 
@@ -90,6 +113,18 @@ export function useCarryForwardBudget() {
   });
 }
 
+export function useApplyCarryForwardFromSourceBudget() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.carryForwardFromSource,
+    meta: { successMessage: "Budget rollover applied successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
 export function usePreviewCarryForwardBudget() {
   return useMutation({
     mutationFn: budgetsApi.carryForward,
@@ -115,6 +150,18 @@ export function useDeleteBudget() {
   return useMutation({
     mutationFn: budgetsApi.remove,
     meta: { successMessage: "Budget deleted successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function useActivateBudget() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.activate,
+    meta: { successMessage: "Budget activated successfully." },
     onSuccess() {
       void invalidateBudgetDependents(queryClient);
     },

@@ -7,15 +7,67 @@ export const BudgetModel = {
   ...base,
 
   async findForMonth(userId, month, year) {
-    return base.findOne({ userId, month, year });
+    return base.findOne({
+      userId,
+      month,
+      year,
+      $or: [{ periodType: { $exists: false } }, { periodType: 'calendar' }],
+    });
   },
 
   async findAllForUser(userId) {
-    return base.findAll({ userId }, { sort: { year: -1, month: -1 } });
+    return base.findAll({ userId }, { sort: { periodStartUtc: -1, year: -1, month: -1 } });
   },
 
   async findByIdForUser(id, userId) {
     return base.findById(id, { userId });
+  },
+
+  async findActiveFinancial(userId) {
+    return base.findOne({ userId, periodType: 'financial', status: 'active' });
+  },
+
+  async findPreviousFinancial(userId, beforeDate) {
+    return base
+      .col()
+      .find({
+        userId,
+        periodType: 'financial',
+        status: 'closed',
+        effectiveEndExclusiveUtc: { $lte: beforeDate },
+      })
+      .sort({ effectiveEndExclusiveUtc: -1 })
+      .limit(1)
+      .next();
+  },
+
+  async findPeriodContainingDate(userId, date, statuses = ['active']) {
+    return base.findOne({
+      userId,
+      periodType: 'financial',
+      status: { $in: statuses },
+      periodStartUtc: { $lte: date },
+      effectiveEndExclusiveUtc: { $gt: date },
+    });
+  },
+
+  async findOverlappingPeriod(userId, start, endExclusive, excludeId = null) {
+    const filter = {
+      userId,
+      periodType: 'financial',
+      periodStartUtc: { $lt: endExclusive },
+      effectiveEndExclusiveUtc: { $gt: start },
+    };
+    if (excludeId) filter._id = { $ne: new ObjectId(excludeId) };
+    return base.findOne(filter);
+  },
+
+  async activate(id, userId) {
+    return base.col().findOneAndUpdate(
+      { _id: new ObjectId(id), userId, periodType: 'financial', status: 'draft' },
+      { $set: { status: 'active', activatedAt: new Date(), updatedAt: new Date() } },
+      { returnDocument: 'after' }
+    );
   },
 
   async addAllocation(id, userId, allocation) {
@@ -63,10 +115,10 @@ export const BudgetModel = {
     );
   },
 
-  async close(id, userId) {
+  async close(id, userId, data = {}) {
     return base.col().findOneAndUpdate(
       { _id: new ObjectId(id), userId, status: 'active' },
-      { $set: { status: 'closed', closedAt: new Date(), updatedAt: new Date() } },
+      { $set: { status: 'closed', closedAt: new Date(), updatedAt: new Date(), ...data } },
       { returnDocument: 'after' }
     );
   },

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
+import { startAuthentication } from "@simplewebauthn/browser";
 
 import { PageHeader, SectionTitle, Surface } from "@/components/shared/page";
 import { EmptyState, ErrorState, LoadingState } from "@/components/shared/states";
@@ -15,7 +16,10 @@ import {
   getString,
 } from "@/lib/formatters";
 import type { UnknownRecord } from "@/types/api.types";
-import type { Transaction } from "@/types/finance.types";
+import type { DashboardData, Transaction } from "@/types/finance.types";
+import { authApi } from "@/features/auth/api/auth.api";
+import { dashboardApi } from "@/features/dashboard/api/dashboard.api";
+import { toast } from "@/lib/toast";
 import {
   useDashboardFinancialHealth,
   useDashboardOverview,
@@ -26,6 +30,44 @@ export function HomePage() {
   const health = useDashboardFinancialHealth();
   const [showBudgetRemaining, setShowBudgetRemaining] = useState(false);
   const [showNetWorth, setShowNetWorth] = useState(false);
+  const [protectedSummary, setProtectedSummary] = useState<DashboardData | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const expiryTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  useEffect(() => () => {
+    if (expiryTimer.current) clearTimeout(expiryTimer.current);
+  }, []);
+
+  async function revealProtectedValues() {
+    if (isVerifying) return;
+    if (protectedSummary) {
+      setShowBudgetRemaining(true);
+      setShowNetWorth(true);
+      return;
+    }
+
+    setIsVerifying(true);
+    try {
+      const options = await authApi.authenticationOptions();
+      const response = await startAuthentication({ optionsJSON: options });
+      const authorization = await authApi.verifyAuthentication(response);
+      const data = await dashboardApi.protectedSummary(authorization.stepUpToken);
+      setProtectedSummary(data);
+      setShowBudgetRemaining(true);
+      setShowNetWorth(true);
+      expiryTimer.current = setTimeout(() => {
+        setProtectedSummary(null);
+        setShowBudgetRemaining(false);
+        setShowNetWorth(false);
+      }, authorization.expiresInSeconds * 1000);
+    } catch (error) {
+      toast.error("Could not verify your identity", {
+        description: error instanceof Error ? error.message : "Passkey verification was not completed.",
+      });
+    } finally {
+      setIsVerifying(false);
+    }
+  }
 
   if (overview.isLoading) return <LoadingState label="Loading overview" />;
 
@@ -78,7 +120,7 @@ export function HomePage() {
         />
         <StatCard
           label="Budget remaining"
-          value={showBudgetRemaining ? formatCurrency(getNumber(overview.data, "budget.remaining")) : "Hidden"}
+          value={showBudgetRemaining ? formatCurrency(getNumber(protectedSummary, "budget.remaining")) : "Hidden"}
           hint={showBudgetRemaining ? formatPercent(budgetUtilization) : "Private until you show it"}
           tone={budgetUtilization >= 100 ? "danger" : budgetUtilization >= 80 ? "warning" : "default"}
           pressed={showBudgetRemaining}
@@ -90,11 +132,14 @@ export function HomePage() {
               {showBudgetRemaining ? "Hide" : "Show"}
             </>
           }
-          onClick={() => setShowBudgetRemaining((value) => !value)}
+          onClick={() => {
+            if (showBudgetRemaining) setShowBudgetRemaining(false);
+            else void revealProtectedValues();
+          }}
         />
         <StatCard
           label="Net worth"
-          value={showNetWorth ? formatCurrency(getNumber(overview.data, "netWorth.netWorth")) : "Hidden"}
+          value={showNetWorth ? formatCurrency(getNumber(protectedSummary, "netWorth.netWorth")) : "Hidden"}
           hint={showNetWorth ? "Assets minus liabilities" : "Private until you show it"}
           pressed={showNetWorth}
           ariaLabel={showNetWorth ? "Hide net worth" : "Show net worth"}
@@ -105,7 +150,10 @@ export function HomePage() {
               {showNetWorth ? "Hide" : "Show"}
             </>
           }
-          onClick={() => setShowNetWorth((value) => !value)}
+          onClick={() => {
+            if (showNetWorth) setShowNetWorth(false);
+            else void revealProtectedValues();
+          }}
         />
         <StatCard
           label="Savings rate"

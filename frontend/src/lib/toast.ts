@@ -14,8 +14,10 @@ export interface ToastMessage extends ToastOptions {
 
 type ToastListener = () => void;
 
+const DEFAULT_TOAST_DURATION = 5_000;
 let messages: ToastMessage[] = [];
 const listeners = new Set<ToastListener>();
+const dismissalTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function emit() {
   for (const listener of listeners) listener();
@@ -27,11 +29,22 @@ function createToast(variant: ToastVariant, title: string, options: ToastOptions
     title,
     variant,
     createdAt: Date.now(),
+    duration: DEFAULT_TOAST_DURATION,
     ...options,
   };
 
   messages = [message, ...messages];
   emit();
+
+  if (message.duration > 0) {
+    dismissalTimers.set(
+      message.id,
+      setTimeout(() => {
+        toast.dismiss(message.id);
+      }, message.duration),
+    );
+  }
+
   return message.id;
 }
 
@@ -53,11 +66,18 @@ export const toast = {
   },
 
   dismiss(id: string) {
+    const timer = dismissalTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      dismissalTimers.delete(id);
+    }
     messages = messages.filter((message) => message.id !== id);
     emit();
   },
 
   clear() {
+    for (const timer of dismissalTimers.values()) clearTimeout(timer);
+    dismissalTimers.clear();
     messages = [];
     emit();
   },

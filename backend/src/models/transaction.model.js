@@ -2,6 +2,19 @@ import { ObjectId } from 'mongodb';
 import { createModel } from './base.model.js';
 
 const base = createModel('transactions');
+const OUTFLOW_TYPES = ['expense', 'loan-payment', 'savings', 'investment'];
+
+function budgetPeriodMatch(userId, budgetId, start, endExclusive) {
+  return {
+    userId,
+    date: { $gte: start, $lt: endExclusive },
+    status: { $ne: 'deleted' },
+    $or: [
+      { financialPeriodId: new ObjectId(budgetId) },
+      { financialPeriodId: null },
+    ],
+  };
+}
 
 export const TransactionModel = {
   ...base,
@@ -16,6 +29,13 @@ export const TransactionModel = {
     return base.findAll(
       { userId, budgetMonth: monthKey, status: { $ne: 'deleted' } },
       { sort: { date: -1 } }
+    );
+  },
+
+  async findByFinancialPeriod(userId, budgetId, start, endExclusive) {
+    return base.findAll(
+      budgetPeriodMatch(userId, budgetId, start, endExclusive),
+      { sort: { date: -1, createdAt: -1 } }
     );
   },
 
@@ -100,6 +120,46 @@ export const TransactionModel = {
     };
   },
 
+  async financialPeriodSummary(userId, budgetId, start, endExclusive) {
+    const pipeline = [
+      { $match: budgetPeriodMatch(userId, budgetId, start, endExclusive) },
+      {
+        $facet: {
+          totalsByType: [
+            {
+              $group: {
+                _id: '$type',
+                total: { $sum: '$amount' },
+                count: { $sum: 1 },
+              },
+            },
+          ],
+          incomeByStatus: [
+            { $match: { type: 'income' } },
+            {
+              $group: {
+                _id: '$status',
+                total: { $sum: '$amount' },
+              },
+            },
+          ],
+          expenseCategories: [
+            { $match: { type: { $in: OUTFLOW_TYPES } } },
+            { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
+            { $sort: { total: -1 } },
+          ],
+        },
+      },
+    ];
+
+    const [summary = {}] = await base.aggregate(pipeline);
+    return {
+      totalsByType: summary.totalsByType || [],
+      incomeByStatus: summary.incomeByStatus || [],
+      expenseCategories: summary.expenseCategories || [],
+    };
+  },
+
   async calendarMonthSummary(userId, start, end) {
     const pipeline = [
       {
@@ -166,6 +226,21 @@ export const TransactionModel = {
     return result[0]?.total || 0;
   },
 
+  async sumByCategoryForPeriod(userId, budgetId, start, endExclusive, categoryId) {
+    const pipeline = [
+      {
+        $match: {
+          ...budgetPeriodMatch(userId, budgetId, start, endExclusive),
+          categoryId: new ObjectId(categoryId),
+          type: { $in: OUTFLOW_TYPES },
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ];
+    const result = await base.aggregate(pipeline);
+    return result[0]?.total || 0;
+  },
+
   async sumByCategoriesForMonth(userId, monthKey, categoryIds = []) {
     const ids = categoryIds.filter(Boolean).map((id) => new ObjectId(id));
     if (ids.length === 0) return [];
@@ -178,6 +253,23 @@ export const TransactionModel = {
           categoryId: { $in: ids },
           type: { $in: ['expense', 'loan-payment', 'savings', 'investment'] },
           status: { $ne: 'deleted' },
+        },
+      },
+      { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
+    ];
+    return base.aggregate(pipeline);
+  },
+
+  async sumByCategoriesForPeriod(userId, budgetId, start, endExclusive, categoryIds = []) {
+    const ids = categoryIds.filter(Boolean).map((id) => new ObjectId(id));
+    if (ids.length === 0) return [];
+
+    const pipeline = [
+      {
+        $match: {
+          ...budgetPeriodMatch(userId, budgetId, start, endExclusive),
+          categoryId: { $in: ids },
+          type: { $in: OUTFLOW_TYPES },
         },
       },
       { $group: { _id: '$categoryId', total: { $sum: '$amount' } } },
