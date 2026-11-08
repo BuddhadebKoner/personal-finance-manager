@@ -1,0 +1,224 @@
+import { ObjectId } from 'mongodb';
+import { TransactionModel } from '../models/transaction.model.js';
+import { AccountModel } from '../models/account.model.js';
+import { CategoryModel } from '../models/category.model.js';
+import { AuditService } from './audit.service.js';
+import { cache } from '../utils/cache.utils.js';
+import { p, r } from '../utils/decimal.utils.js';
+import { AppError } from '../utils/response.utils.js';
+import { TRANSACTION_TYPES, PAYMENT_METHODS, CACHE_KEYS } from '../constants/index.js';
+import {
+  requireFields,
+  validateEnum,
+  validatePositiveAmount,
+  validateDate,
+  sanitizeString,
+  validateObjectId,
+} from '../validators/common.validator.js';
+import { isValidObjectId } from '../utils/objectid.utils.js';
+import { formatMonthKey, normalizeDate } from '../utils/date.utils.js';
+import { parsePagination, buildPaginationMeta } from '../utils/pagination.utils.js';
+
+function serialize(t) {
+  if (!t) return null;
+  return { ...t, amount: r(t.amount) };
+}
+
+function balanceDelta(type, amount) {
+  // Returns [sourceDelta, destDelta]
+  switch (type) {
+    case 'income': return [amount, null];
+    case 'expense': return [-amount, null];
+    case 'transfer': return [-amount, amount];
+    case 'savings': return [-amount, null];
+    case 'investment': return [-amount, null];
+    case 'loan-payment': return [-amount, null];
+    case 'loan-disbursement': return [amount, null];
+    default: return [0, null];
+  }
+}
+
+export const TransactionService = {
+  async getAll(userId, query = {}) {
+    const pagination = parsePagination(query);
+    const filter = {};
+
+    if (query.type) filter.type = query.type;
+    if (query.categoryId && isValidObjectId(query.categoryId))
+      filter.categoryId = new ObjectId(query.categoryId);
+    if (query.accountId && isValidObjectId(query.accountId))
+      filter.accountId = new ObjectId(query.accountId);
+    if (query.month && query.year)
+      filter.budgetMonth = formatMonthKey(parseInt(query.month), parseInt(query.year));
+    if (query.from || query.to) {
+      filter.date = {};
+      if (query.from) filter.date.$gte = new Date(query.from);
+      if (query.to) filter.date.$lte = new Date(query.to);
+    }
+    if (query.search) {
+      filter.$or = [
+        { description: { $regex: sanitizeString(query.search, 100), $options: 'i' } },
+        { notes: { $regex: sanitizeString(query.search, 100), $options: 'i' } },
+      ];
+    }
+
+    const sort = { date: -1, createdAt: -1 };
+    const { docs, total } = await TransactionModel.findPaginated(userId, filter, {
+      ...pagination,
+      sort,
+    });
+
+    return {
+      transactions: docs.map(serialize),
+      pagination: buildPaginationMeta(pagination.page, pagination.limit, total),
+    };
+  },
+
+  async getById(userId, id) {
+    validateObjectId(id, 'transaction ID');
+    const t = await TransactionModel.findById(id, { userId, status: { $ne: 'deleted' } });
+    if (!t) throw new AppError('Transaction not found', 404);
+    return serialize(t);
+  },
+
+  async create(userId, data) {
+    requireFields(data, ['amount', 'type', 'date', 'accountId']);
+    validateEnum(data.type, TRANSACTION_TYPES, 'type');
+
+    const amount = p(validatePositiveAmount(data.amount));
+    const date = validateDate(data.date);
+    validateObjectId(data.accountId, 'accountId');
+
+    if (data.categoryId) validateObjectId(data.categoryId, 'categoryId');
+    if (data.toAccountId) validateObjectId(data.toAccountId, 'toAccountId');
+    if (data.paymentMethod) validateEnum(data.paymentMethod, PAYMENT_METHODS, 'paymentMethod');
+    if (data.type === 'transfer' && !data.toAccountId)
+      throw new AppError('toAccountId required for transfer', 400);
+
+    // Verify account exists
+    const account = await AccountModel.findByIdForUser(data.accountId, userId);
+    if (!account) throw new AppError('Account not found', 404);
+
+    let toAccount = null;
+    if (data.toAccountId) {
+      toAccount = await AccountModel.findByIdForUser(data.toAccountId, userId);
+      if (!toAccount) throw new AppError('Destination account not found', 404);
+    }
+
+    // Verify category if provided
+    if (data.categoryId) {
+      const cat = await CategoryModel.findByIdForUser(data.categoryId, userId);
+      if (!cat) throw new AppError('Category not found', 404);
+    }
+
+    const budgetMonth = data.budgetMonth || formatMonthKey(date.getUTCMonth() + 1, date.getUTCFullYear());
+
+    const doc = {
+      userId,
+      type: data.type,
+      amount,
+      categoryId: data.categoryId ? new ObjectId(data.categoryId) : null,
+      subcategoryId: data.subcategoryId ? new ObjectId(data.subcategoryId) : null,
+      date,
+      accountId: new ObjectId(data.accountId),
+      toAccountId: data.toAccountId ? new ObjectId(data.toAccountId) : null,
+      paymentMethod: data.paymentMethod || null,
+      description: sanitizeString(data.description || '', 500),
+      notes: sanitizeString(data.notes || '', 500),
+      isRecurring: !!data.isRecurring,
+      recurringRuleId: data.recurringRuleId ? new ObjectId(data.recurringRuleId) : null,
+      budgetMonth,
+      status: 'active',
+    };
+
+    const txn = await TransactionModel.create(doc);
+
+    // Update balances
+    const [sourceDelta, destDelta] = balanceDelta(data.type, amount);
+    if (sourceDelta !== null) {
+      await AccountModel.atomicBalanceUpdate(data.accountId, userId, sourceDelta);
+    }
+    if (destDelta !== null && data.toAccountId) {
+      await AccountModel.atomicBalanceUpdate(data.toAccountId, userId, destDelta);
+    }
+
+    cache.del(CACHE_KEYS.ACCOUNTS(userId));
+    cache.delPattern(`dashboard:${userId}`);
+    cache.delPattern(`budget:${userId}`);
+
+    await AuditService.log('transaction', txn._id, 'create', null, doc, userId);
+    return serialize(txn);
+  },
+
+  async update(userId, id, data) {
+    validateObjectId(id, 'transaction ID');
+    const existing = await TransactionModel.findById(id, { userId, status: { $ne: 'deleted' } });
+    if (!existing) throw new AppError('Transaction not found', 404);
+
+    const update = {};
+    if (data.description !== undefined) update.description = sanitizeString(data.description, 500);
+    if (data.notes !== undefined) update.notes = sanitizeString(data.notes, 500);
+    if (data.paymentMethod !== undefined) {
+      validateEnum(data.paymentMethod, PAYMENT_METHODS, 'paymentMethod');
+      update.paymentMethod = data.paymentMethod;
+    }
+    if (data.date !== undefined) {
+      const d = validateDate(data.date);
+      update.date = d;
+      update.budgetMonth = formatMonthKey(d.getUTCMonth() + 1, d.getUTCFullYear());
+    }
+    if (data.categoryId !== undefined) {
+      validateObjectId(data.categoryId, 'categoryId');
+      update.categoryId = new ObjectId(data.categoryId);
+    }
+
+    // Amount/type changes require balance reversal — not supported for simplicity
+    // Users should delete and re-create if amount/type changes
+
+    const updated = await TransactionModel.updateById(id, update, { userId });
+    await AuditService.log('transaction', id, 'update', existing, update, userId);
+    cache.delPattern(`dashboard:${userId}`);
+    cache.delPattern(`budget:${userId}`);
+    return serialize(updated);
+  },
+
+  async delete(userId, id) {
+    validateObjectId(id, 'transaction ID');
+    const existing = await TransactionModel.findById(id, { userId, status: { $ne: 'deleted' } });
+    if (!existing) throw new AppError('Transaction not found', 404);
+
+    // Reverse the balance effect
+    const [sourceDelta] = balanceDelta(existing.type, existing.amount);
+    if (sourceDelta !== null) {
+      await AccountModel.atomicBalanceUpdate(existing.accountId.toString(), userId, -sourceDelta);
+    }
+    if (existing.toAccountId) {
+      await AccountModel.atomicBalanceUpdate(existing.toAccountId.toString(), userId, -existing.amount);
+    }
+
+    await TransactionModel.updateById(id, { status: 'deleted' }, { userId });
+    await AuditService.log('transaction', id, 'delete', existing, { status: 'deleted' }, userId);
+
+    cache.del(CACHE_KEYS.ACCOUNTS(userId));
+    cache.delPattern(`dashboard:${userId}`);
+    cache.delPattern(`budget:${userId}`);
+    return true;
+  },
+
+  async getSummary(userId, query = {}) {
+    const filter = { status: { $ne: 'deleted' } };
+    if (query.month && query.year)
+      filter.budgetMonth = formatMonthKey(parseInt(query.month), parseInt(query.year));
+    if (query.from || query.to) {
+      filter.date = {};
+      if (query.from) filter.date.$gte = new Date(query.from);
+      if (query.to) filter.date.$lte = new Date(query.to);
+    }
+    const pipeline = [
+      { $match: { userId, ...filter } },
+      { $group: { _id: '$type', total: { $sum: '$amount' }, count: { $sum: 1 } } },
+    ];
+    const rows = await TransactionModel.aggregate(pipeline);
+    return Object.fromEntries(rows.map((row) => [row._id, { total: r(row.total), count: row.count }]));
+  },
+};

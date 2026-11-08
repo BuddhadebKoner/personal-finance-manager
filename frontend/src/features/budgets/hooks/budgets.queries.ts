@@ -1,0 +1,129 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { budgetsApi } from "@/features/budgets/api/budgets.api";
+import { queryKeys } from "@/lib/query-keys";
+import type { QueryParams } from "@/types/api.types";
+
+function invalidateBudgetDependents(queryClient: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.budgets.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.reports.all }),
+  ]);
+}
+
+export function useBudgets(params?: QueryParams) {
+  return useQuery({
+    queryKey: queryKeys.budgets.list(params),
+    queryFn: ({ signal }) => budgetsApi.list({ params, signal }),
+  });
+}
+
+export function useBudget(id?: string) {
+  return useQuery({
+    queryKey: queryKeys.budgets.detail(id ?? ""),
+    queryFn: ({ signal }) => budgetsApi.detail({ id: id as string, signal }),
+    enabled: Boolean(id),
+  });
+}
+
+export function useBudgetPerformance(id?: string, params?: QueryParams) {
+  return useQuery({
+    queryKey: queryKeys.budgets.performance(id ?? "", params),
+    queryFn: ({ signal }) =>
+      budgetsApi.performance({ id: id as string, params, signal }),
+    enabled: Boolean(id),
+  });
+}
+
+export function useBudgetForecast(id?: string, params?: QueryParams) {
+  return useQuery({
+    queryKey: queryKeys.budgets.forecast(id ?? "", params),
+    queryFn: ({ signal }) => budgetsApi.forecast({ id: id as string, params, signal }),
+    enabled: Boolean(id),
+  });
+}
+
+export function useCreateBudget() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.create,
+    meta: { successMessage: "Budget created successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function useUpdateBudget() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.update,
+    meta: { successMessage: "Budget updated successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function useDeleteBudget() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.remove,
+    meta: { successMessage: "Budget deleted successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function useAddBudgetAllocation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.addAllocation,
+    meta: { successMessage: "Budget allocation added successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function useUpdateBudgetAllocation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.updateAllocation,
+    meta: { successMessage: "Budget allocation updated successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function useRemoveBudgetAllocation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.removeAllocation,
+    meta: { successMessage: "Budget allocation removed successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
+
+export function useCloseBudget() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: budgetsApi.close,
+    meta: { successMessage: "Budget closed successfully." },
+    onSuccess() {
+      void invalidateBudgetDependents(queryClient);
+    },
+  });
+}
