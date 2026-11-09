@@ -32,7 +32,13 @@ interface PieSlice {
   percentage: number;
 }
 
-function CategoryPieChart({ slices }: { slices: PieSlice[] }) {
+function CategoryPieChart({
+  slices,
+  onSelect,
+}: {
+  slices: PieSlice[];
+  onSelect: (slice: PieSlice) => void;
+}) {
   if (slices.length === 0) return null;
 
   const SIZE = 160;
@@ -80,7 +86,8 @@ function CategoryPieChart({ slices }: { slices: PieSlice[] }) {
         width={SIZE}
         height={SIZE}
         style={{ flexShrink: 0 }}
-        aria-hidden="true"
+        role="img"
+        aria-label="Expense distribution by category"
       >
         {paths.map(({ d, color, sl }) => (
           <path
@@ -89,6 +96,16 @@ function CategoryPieChart({ slices }: { slices: PieSlice[] }) {
             fill={color}
             stroke="var(--surface-bg, #1a1a1a)"
             strokeWidth="1.5"
+            role="button"
+            tabIndex={0}
+            aria-label={`${sl.label}: ${sl.displayValue}`}
+            onClick={() => onSelect(sl)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onSelect(sl);
+              }
+            }}
           />
         ))}
       </svg>
@@ -97,16 +114,18 @@ function CategoryPieChart({ slices }: { slices: PieSlice[] }) {
       <ul className="category-pie-legend" role="list">
         {slices.map((sl) => (
           <li key={sl.id} className="category-pie-legend__item">
-            <span
-              className="category-pie-legend__swatch"
-              style={{ background: sl.color }}
-              aria-hidden="true"
-            />
-            <span className="category-pie-legend__label">{sl.label}</span>
-            <span className="category-pie-legend__value">{sl.displayValue}</span>
-            <span className="category-pie-legend__pct">
-              {Math.round(sl.percentage)}%
-            </span>
+            <button type="button" onClick={() => onSelect(sl)}>
+              <span
+                className="category-pie-legend__swatch"
+                style={{ background: sl.color }}
+                aria-hidden="true"
+              />
+              <span className="category-pie-legend__label">{sl.label}</span>
+              <span className="category-pie-legend__value">{sl.displayValue}</span>
+              <span className="category-pie-legend__pct">
+                {Math.round(sl.percentage)}%
+              </span>
+            </button>
           </li>
         ))}
       </ul>
@@ -199,6 +218,14 @@ export function HomePage() {
     color: getString(row, "color") || chartColors[index % chartColors.length],
   }));
 
+  const handleCategorySelect = (slice: PieSlice) => {
+    const row = sortedCategoryRows.find((candidate, index) => {
+      const id = getString(candidate, "categoryId", `category-${index}`);
+      return id === slice.id;
+    });
+    if (row) navigate(categoryLink(row, period));
+  };
+
   const survivalAvailable = Math.max(0, getNumber(survivalBudget, "availableUpiBalance"));
   const survivalSpent = Math.max(0, getNumber(survivalBudget, "totalSpentDuringPlanningPeriod"));
   const survivalDailyLimit = Math.max(0, getNumber(survivalBudget, "suggestedDailyLimit"));
@@ -283,20 +310,15 @@ export function HomePage() {
       <section
         className="accounts-row"
         aria-label="Pinned accounts"
-        style={{
-          display: "grid",
-          gridTemplateColumns: `repeat(${Math.max(pinnedAccounts.length, 1)}, 1fr)`,
-          gap: "var(--grid-gap, 1rem)",
-        }}
       >
         {pinnedAccounts.length === 0 ? (
-          <article className="stat-card stat-card--default" style={{ gridColumn: "1 / -1" }}>
+          <article className="stat-card stat-card--default accounts-row__empty">
             <span className="stat-card__header">
               <span className="stat-card__label">Accounts</span>
             </span>
             <span>
               <strong>No starred accounts</strong>
-              <small style={{ display: "block", marginTop: "0.25rem" }}>
+              <small>
                 Star accounts from Accounts. Home shows up to 3.
               </small>
             </span>
@@ -304,18 +326,16 @@ export function HomePage() {
         ) : (
           pinnedAccounts.map((account) => {
             const accountId = getString(account, "accountId", getString(account, "name", "account"));
+            const accountType = getString(account, "type", "account");
+            const institution = getString(account, "institution");
             return (
               <article className="stat-card stat-card--default" key={accountId}>
                 <span className="stat-card__header">
                   <span className="stat-card__label">{getString(account, "name", "Account")}</span>
-                  <span className="stat-card__meta">Hidden</span>
+                  <span className="stat-card__meta">{accountType}</span>
                 </span>
-                <div style={{ marginTop: "0.5rem" }}>
-                  <b style={{ fontSize: "1.5rem" }}>Hidden</b>
-                </div>
-                <small style={{ marginTop: "0.5rem", display: "block" }}>
-                  {getString(account, "type", "account")}
-                </small>
+                <b className="account-balance-value">{formatCurrency(getNumber(account, "balance"))}</b>
+                <small>{institution || "Available balance"}</small>
               </article>
             );
           })
@@ -323,6 +343,21 @@ export function HomePage() {
       </section>
 
       {/* ── Row 3: Daily Survival Budget (full width) ── */}
+      <section className="summary-row" aria-label="Financial summary">
+        <StatCard
+          label="Spent expenses"
+          value={formatCurrency(totalExpenses)}
+          hint="This period"
+          tone={totalExpenses > getNumber(overview.data, "income.received") ? "warning" : "default"}
+        />
+        <StatCard
+          label="Savings rate"
+          value={formatPercent(getNumber(overview.data, "savings.rate"))}
+          hint={formatCurrency(getNumber(overview.data, "savings.total"))}
+          tone="good"
+        />
+      </section>
+
       <div className="content-grid">
         <Surface>
           <SectionTitle
@@ -415,7 +450,7 @@ export function HomePage() {
                 if (target?.dataset.href) navigate(target.dataset.href);
               }}
             >
-              <CategoryPieChart slices={pieSlices} />
+              <CategoryPieChart slices={pieSlices} onSelect={handleCategorySelect} />
             </div>
           )}
         </Surface>

@@ -49,16 +49,19 @@ export const ExportService = {
 
   async monthlyReport(userId, query = {}) {
     const { month, year } = validateMonthYear(query);
-    const overview = await DashboardService.overview(userId, { month, year });
+    const [overview, netWorth] = await Promise.all([
+      DashboardService.overview(userId, { month, year }),
+      DashboardService.netWorth(userId),
+    ]);
     return {
       filename: `monthly-report-${year}-${String(month).padStart(2, '0')}.csv`,
       rows: [
         { metric: 'Income', value: overview.income.received },
         { metric: 'Expenses', value: overview.expenses.total },
         { metric: 'Savings', value: overview.savings.total },
-        { metric: 'Investments', value: overview.investments.currentValuation },
-        { metric: 'Debt Outstanding', value: overview.debt.totalOutstanding },
-        { metric: 'Net Worth', value: overview.netWorth.netWorth },
+        { metric: 'Investments', value: netWorth.assets.investments },
+        { metric: 'Debt Outstanding', value: netWorth.liabilities.loans },
+        { metric: 'Net Worth', value: netWorth.netWorth },
       ],
       columns: [
         { key: 'metric', header: 'Metric' },

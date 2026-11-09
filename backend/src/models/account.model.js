@@ -12,6 +12,26 @@ export const AccountModel = {
     return base.findAll(filter, { sort: { isFavorite: -1, name: 1 } });
   },
 
+  async findHomeOverviewForUser(userId) {
+    return base
+      .col()
+      .find(
+        { userId, status: { $ne: 'archived' } },
+        {
+          sort: { isFavorite: -1, name: 1 },
+          projection: {
+            _id: 1,
+            name: 1,
+            type: 1,
+            institution: 1,
+            isFavorite: 1,
+            currentBalance: 1,
+          },
+        }
+      )
+      .toArray();
+  },
+
   async findByIdForUser(id, userId) {
     return base.findById(id, { userId });
   },

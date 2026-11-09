@@ -433,6 +433,26 @@ a {
   gap: 12px;
 }
 
+.accounts-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.accounts-row__empty {
+  grid-column: 1 / -1;
+}
+
+.account-balance-value {
+  margin-top: 4px;
+}
+
+.summary-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .stat-card {
   display: grid;
   gap: 8px;
@@ -1269,6 +1289,27 @@ button.bar-chart__row {
   gap: 12px;
 }
 
+.category-pie-legend__item button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 6px;
+  text-align: left;
+}
+
+.category-pie-legend__item button:hover,
+.category-pie-legend__item button:focus-visible {
+  border-color: var(--border);
+  background: var(--surface-muted);
+}
+
 .segmented-control {
   display: inline-grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1534,6 +1575,10 @@ button.bar-chart__row {
 }
 
 @media (max-width: 560px) {
+  .summary-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .page-header {
     display: grid;
   }

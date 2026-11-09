@@ -323,4 +323,24 @@ export const TransactionModel = {
       { sort: { date: -1 }, limit }
     );
   },
+
+  async findRecentForDashboard(userId, limit = 10) {
+    return base
+      .col()
+      .find(
+        { userId, status: { $ne: 'deleted' } },
+        {
+          sort: { date: -1 },
+          limit,
+          projection: {
+            _id: 1,
+            type: 1,
+            amount: 1,
+            date: 1,
+            description: 1,
+          },
+        }
+      )
+      .toArray();
+  },
 };

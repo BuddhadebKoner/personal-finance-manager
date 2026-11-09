@@ -54,25 +54,10 @@ function accountText(account, key) {
   return String(account?.[key] || '').toLowerCase();
 }
 
-function isCashAccount(account) {
-  return account?.type === 'cash';
-}
-
 function isUpiAccount(account) {
   const name = accountText(account, 'name');
   const institution = accountText(account, 'institution');
   return account?.type === 'wallet' || name.includes('upi') || institution.includes('upi');
-}
-
-function serializeBalanceAccount(account, bucket) {
-  return {
-    accountId: account._id?.toString?.() || account._id,
-    name: account.name,
-    type: account.type,
-    institution: account.institution || null,
-    balance: r(account.currentBalance || 0),
-    bucket,
-  };
 }
 
 function accountsOverview(accounts = []) {
@@ -90,27 +75,9 @@ function accountsOverview(accounts = []) {
       name: account.name,
       type: account.type,
       institution: account.institution || null,
+      balance: r(account.currentBalance || 0),
       isFavorite: true,
     })),
-  };
-}
-
-function cashUpiOverview(accounts = []) {
-  const cashAccounts = accounts.filter(isCashAccount);
-  const upiAccounts = accounts.filter(isUpiAccount);
-  const cashBalance = cashAccounts.reduce((sum, account) => sum + (account.currentBalance || 0), 0);
-  const upiBalance = upiAccounts.reduce((sum, account) => sum + (account.currentBalance || 0), 0);
-
-  return {
-    cashBalance: r(cashBalance),
-    upiBalance: r(upiBalance),
-    combinedAvailableBalance: r(cashBalance + upiBalance),
-    cashAccounts: cashAccounts.map((account) => serializeBalanceAccount(account, 'cash')),
-    upiAccounts: upiAccounts.map((account) => serializeBalanceAccount(account, 'upi')),
-    accounts: [
-      ...cashAccounts.map((account) => serializeBalanceAccount(account, 'cash')),
-      ...upiAccounts.map((account) => serializeBalanceAccount(account, 'upi')),
-    ],
   };
 }
 
@@ -150,7 +117,7 @@ async function dailySurvivalBudget(userId, upiAccounts = [], upiBalance = 0, que
 
 async function categoryRows(userId, rows = [], expenseTotal = null) {
   const categoryIds = rows.map((row) => row._id?.toString?.()).filter(Boolean);
-  const categories = await CategoryModel.findByIdsForUser(userId, categoryIds, true);
+  const categories = await CategoryModel.findDisplayByIdsForUser(userId, categoryIds, true);
   const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
   const total = expenseTotal ?? rows.reduce((sum, row) => sum + (row.total || 0), 0);
   return rows.map((row) => ({
@@ -178,7 +145,8 @@ function buildFinancialHealth({
   }
   if (!budget) warnings.push({ type: 'missing-budget', message: 'No budget is configured for this period' });
   if (budget?.overAllocated) warnings.push({ type: 'over-allocation', message: 'Budget allocations exceed income allocation' });
-  if (netWorth < 0) warnings.push({ type: 'negative-net-worth', message: 'Liabilities exceed assets' });
+  const hasNetWorth = Number.isFinite(netWorth);
+  if (hasNetWorth && netWorth < 0) warnings.push({ type: 'negative-net-worth', message: 'Liabilities exceed assets' });
 
   return {
     period,
@@ -187,7 +155,7 @@ function buildFinancialHealth({
     metrics: {
       savingsRate,
       budgetUtilization: budget?.utilization || 0,
-      netWorth,
+      netWorth: hasNetWorth ? netWorth : null,
     },
   };
 }
@@ -200,7 +168,9 @@ function financialHealthFromOverview(overview) {
     expenses: overview.expenses.total,
     budget: overview.budget,
     savingsRate: overview.savings.rate,
-    netWorth: overview.netWorth.netWorth ?? overview.netWorth.totalAssets - overview.netWorth.totalLiabilities,
+    netWorth: overview.netWorth
+      ? overview.netWorth.netWorth ?? overview.netWorth.totalAssets - overview.netWorth.totalLiabilities
+      : null,
   });
 }
 
@@ -212,13 +182,11 @@ export const DashboardService = {
     if (cached) return cached;
 
     const { start, end } = getMonthBoundaries(month, year);
-    const [transactionSummary, budget, accounts, loanOutstanding, investments, recentTransactions] = await Promise.all([
+    const [transactionSummary, budget, accounts, recentTransactions] = await Promise.all([
       TransactionModel.dashboardSummary(userId, start, end),
       BudgetModel.findForMonth(userId, month, year),
-      AccountModel.findAllForUser(userId),
-      LoanModel.sumOutstanding(userId),
-      InvestmentModel.totalValuation(userId),
-      TransactionModel.findRecent(userId, 10),
+      AccountModel.findHomeOverviewForUser(userId),
+      TransactionModel.findRecentForDashboard(userId, 10),
     ]);
 
     const totals = transactionSummary.totalsByType;
@@ -226,18 +194,10 @@ export const DashboardService = {
     const expectedIncome = totalFrom(transactionSummary.incomeByStatus, 'expected');
     const receivedIncome = income - expectedIncome;
     const expenses = totalFrom(totals, 'expense');
-    const debtPayments = totalFrom(totals, 'loan-payment');
     const savings = totalFrom(totals, 'savings');
-    const investmentContributions = totalFrom(totals, 'investment');
-    const outflow = expenses + savings + investmentContributions + debtPayments;
     const accountSummary = accountsOverview(accounts);
-    const accountBalancePaise = accounts.reduce((sum, account) => sum + (account.currentBalance || 0), 0);
-    const balanceOverview = cashUpiOverview(accounts);
     const upiAccounts = accounts.filter(isUpiAccount);
     const upiBalancePaise = upiAccounts.reduce((sum, account) => sum + (account.currentBalance || 0), 0);
-    const assets = [accountBalancePaise, investments.currentValuation || 0];
-    const liabilities = [(loanOutstanding.totalPrincipal || 0) + (loanOutstanding.totalUnpaidInterest || 0)];
-    const netWorth = calcNetWorth(assets, liabilities);
     const [budgetPerformance, expenseCategories, survivalBudget] = await Promise.all([
       budget ? BudgetService.getPerformance(userId, budget._id.toString()) : null,
       categoryRows(userId, transactionSummary.expenseCategories, expenses),
@@ -255,15 +215,14 @@ export const DashboardService = {
           }
         : null,
       savingsRate: percentage(savings, receivedIncome),
-      netWorth: netWorth.netWorth,
+      netWorth: null,
     });
 
     const overview = {
       period,
-      income: { total: r(income), received: r(receivedIncome), expected: r(expectedIncome) },
+      income: { received: r(receivedIncome) },
       expenses: { total: r(expenses), byCategory: expenseCategories },
       accountsOverview: accountSummary,
-      cashUpiOverview: balanceOverview,
       dailySurvivalBudget: survivalBudget,
       financialHealth,
       budget: budgetPerformance
@@ -276,26 +235,6 @@ export const DashboardService = {
           }
         : null,
       savings: { total: r(savings), rate: percentage(savings, receivedIncome) },
-      investments: {
-        contributions: r(investmentContributions),
-        currentValuation: r(investments.currentValuation || 0),
-        totalInvested: r(investments.totalInvested || 0),
-      },
-      debt: {
-        payments: r(debtPayments),
-        totalOutstanding: r((loanOutstanding.totalPrincipal || 0) + (loanOutstanding.totalUnpaidInterest || 0)),
-      },
-      netWorth: {
-        totalAssets: r(netWorth.totalAssets),
-        totalLiabilities: r(netWorth.totalLiabilities),
-      },
-      cashFlow: {
-        openingBalance: 0,
-        inflow: r(receivedIncome),
-        outflow: r(outflow),
-        closingBalance: r(receivedIncome - outflow),
-        accountCashBalance: r(accountBalancePaise),
-      },
       recentTransactions: recentTransactions.map((t) => ({ ...t, amount: r(t.amount || 0) })),
     };
 
@@ -304,8 +243,33 @@ export const DashboardService = {
   },
 
   async cashFlow(userId, query = {}) {
-    const overview = await this.overview(userId, query);
-    return { period: overview.period, cashFlow: overview.cashFlow };
+    const { month, year } = periodFromQuery(query);
+    const { start, end } = getMonthBoundaries(month, year);
+    const [transactionSummary, accountBalancePaise] = await Promise.all([
+      TransactionModel.dashboardSummary(userId, start, end),
+      AccountModel.sumAllBalances(userId),
+    ]);
+
+    const totals = transactionSummary.totalsByType;
+    const income = totalFrom(totals, 'income');
+    const expectedIncome = totalFrom(transactionSummary.incomeByStatus, 'expected');
+    const receivedIncome = income - expectedIncome;
+    const expenses = totalFrom(totals, 'expense');
+    const debtPayments = totalFrom(totals, 'loan-payment');
+    const savings = totalFrom(totals, 'savings');
+    const investmentContributions = totalFrom(totals, 'investment');
+    const outflow = expenses + savings + investmentContributions + debtPayments;
+
+    return {
+      period: { month, year, monthKey: formatMonthKey(month, year) },
+      cashFlow: {
+        openingBalance: 0,
+        inflow: r(receivedIncome),
+        outflow: r(outflow),
+        closingBalance: r(receivedIncome - outflow),
+        accountCashBalance: r(accountBalancePaise),
+      },
+    };
   },
 
   async budgetSummary(userId, query = {}) {
@@ -431,7 +395,9 @@ export const DashboardService = {
     const { month, year } = periodFromQuery(query);
     const overviewCacheKey = `${CACHE_KEYS.DASHBOARD(userId, month, year)}:public`;
     const cachedOverview = cache.get(overviewCacheKey);
-    if (cachedOverview) return financialHealthFromOverview(cachedOverview);
+    if (Number.isFinite(cachedOverview?.financialHealth?.metrics?.netWorth)) {
+      return financialHealthFromOverview(cachedOverview);
+    }
 
     const healthCacheKey = CACHE_KEYS.DASHBOARD_HEALTH(userId, month, year);
     const cachedHealth = cache.get(healthCacheKey);
